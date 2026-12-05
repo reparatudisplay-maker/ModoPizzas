@@ -9204,6 +9204,111 @@ a {
 .pos-view-settings-options input { accent-color: var(--accent); flex: 0 0 auto; margin: 0; }
 .pos-pizza-view-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pos-interface-view-options { grid-template-columns: minmax(0, 1fr); }
+
+/* Mobile POS navigation keeps the catalog and order panel independently reachable. */
+.pos-mobile-cart-trigger,
+.pos-mobile-cart-close {
+  display: none;
+}
+
+@media (max-width: 680px) {
+  .pos-create-order-layout {
+    display: block;
+    min-height: 0;
+  }
+
+  .pos-create-order-layout .pos-catalog-panel {
+    min-height: calc(100dvh - 92px);
+    padding-bottom: 82px;
+  }
+
+  .pos-mobile-cart-trigger {
+    align-items: center;
+    background: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--foreground) 28%, var(--accent));
+    border-radius: 999px;
+    bottom: 14px;
+    box-shadow: 0 10px 26px color-mix(in srgb, #000 36%, transparent);
+    color: var(--accent-foreground);
+    display: inline-flex;
+    gap: 8px;
+    justify-content: center;
+    left: 14px;
+    min-height: 44px;
+    min-width: 128px;
+    padding: 8px 14px;
+    position: fixed;
+    z-index: 65;
+  }
+
+  .pos-mobile-cart-trigger strong {
+    align-items: center;
+    background: color-mix(in srgb, var(--foreground) 18%, transparent);
+    border-radius: 999px;
+    display: inline-flex;
+    font-size: .72rem;
+    height: 21px;
+    justify-content: center;
+    min-width: 21px;
+    padding: 0 5px;
+  }
+
+  .pos-mobile-cart-trigger.open {
+    display: none;
+  }
+
+  .pos-create-order-layout > .pos-cart-panel {
+    display: none;
+  }
+
+  .pos-create-order-layout > .pos-cart-panel.pos-mobile-cart-open {
+    background: var(--surface);
+    border-radius: 10px;
+    bottom: 8px;
+    display: flex;
+    left: 8px;
+    max-height: calc(100dvh - 72px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    position: fixed;
+    right: 8px;
+    top: 64px;
+    width: auto;
+    z-index: 74;
+  }
+
+  .pos-mobile-cart-close {
+    display: inline-flex;
+    margin-left: auto;
+  }
+
+  .pos-pending-payments-panel {
+    border-radius: 10px;
+    inset: 62px 8px auto;
+    max-height: calc(100dvh - 78px);
+    position: fixed;
+    width: auto;
+    z-index: 90;
+  }
+
+  .pos-pending-payments-panel .pos-pending-payments-list article {
+    grid-template-columns: 24px minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "toggle order total actions"
+      "toggle party total actions";
+  }
+
+  .pos-pending-payments-panel .pos-pending-payments-list article.expanded {
+    grid-template-areas:
+      "toggle order total actions"
+      "toggle party total actions"
+      "detail detail detail detail";
+  }
+
+  .pos-pending-payments-panel .pos-pending-payment-party strong {
+    white-space: normal;
+  }
+}
 .pos-view-settings-help { color: var(--muted); font-size: .77rem; line-height: 1.35; }
 .pos-theme-choice { align-items: center; display: flex; flex-wrap: wrap; gap: 7px; }
 .pos-theme-choice > span { color: var(--muted); font-size: .8rem; font-weight: 700; margin-right: 2px; }

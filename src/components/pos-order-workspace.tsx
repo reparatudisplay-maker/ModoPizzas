@@ -780,6 +780,7 @@ export function PosOrderWorkspace({
   const [productViewSettings, setProductViewSettings] = useState<ProductViewSettings>(initialProductViewSettings);
   const [productViewSettingsNotice, setProductViewSettingsNotice] = useState("");
   const [productSettingsOpen, setProductSettingsOpen] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [directSaleOpen, setDirectSaleOpen] = useState(false);
   const [directSaleDraft, setDirectSaleDraft] = useState<DirectSaleDraft>(emptyDirectSaleDraft);
   const [directSaleError, setDirectSaleError] = useState("");
@@ -2231,6 +2232,17 @@ export function PosOrderWorkspace({
             </datalist>
           </div>
 
+          <button
+            aria-expanded={mobileCartOpen}
+            className={["pos-mobile-cart-trigger", mobileCartOpen ? "open" : ""].filter(Boolean).join(" ")}
+            onClick={() => setMobileCartOpen(true)}
+            type="button"
+          >
+            <ShoppingCart size={17} />
+            <span>Pedido</span>
+            <strong>{cart.length}</strong>
+          </button>
+
           <div className={`pos-product-grid pos-card-scale-${activeCardScale}`}>
             {tab === "pizzas"
               ? filteredPizzas.map((pizza) => (
@@ -2299,11 +2311,12 @@ export function PosOrderWorkspace({
           ) : null}
         </section>
 
-        <aside className="pos-cart-panel" ref={cartPanelRef}>
+        <aside className={["pos-cart-panel", mobileCartOpen ? "pos-mobile-cart-open" : ""].filter(Boolean).join(" ")} ref={cartPanelRef}>
           <div className="pos-cart-header">
             <ShoppingCart size={22} />
             <strong>Pedido</strong>
             <span>{cart.length} lineas</span>
+            <button aria-label="Volver al catálogo" className="icon-button pos-mobile-cart-close" onClick={() => setMobileCartOpen(false)} title="Volver al catálogo" type="button"><X size={17} /></button>
           </div>
 
           <div className="pos-kind-grid">
