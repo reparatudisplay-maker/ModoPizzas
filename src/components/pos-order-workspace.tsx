@@ -552,6 +552,8 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
   const [mixedCashReceived, setMixedCashReceived] = useState("");
   const [isPending, startTransition] = useTransition();
   const [isTablePending, startTableTransition] = useTransition();
+  const pendingTotal = useMemo(() => pendingPayments.reduce((total, order) => total + order.total_cop, 0), [pendingPayments]);
+  const paidTodayTotal = useMemo(() => paidTodayPayments.reduce((total, order) => total + order.total_cop, 0), [paidTodayPayments]);
   const router = useRouter();
   const selectedTotal = selected?.total_cop ?? 0;
   const cashReceivedValue = Number(cashReceived || 0);
@@ -654,7 +656,7 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
         <section className="pos-pending-payments-panel" aria-label="Cobros del día">
           <header><strong>Cobros del día</strong><button aria-label="Cerrar cobros del día" className="icon-button" onClick={() => setIsOpen(false)} type="button"><X size={15} /></button></header>
           <section className="pos-payment-order-section" aria-labelledby="pending-payments-title">
-            <button aria-expanded={isPendingSectionOpen} className="pos-payment-order-section-title" onClick={() => setIsPendingSectionOpen((open) => !open)} type="button"><ChevronRight size={15} /><strong id="pending-payments-title">Pendientes</strong><span>{pendingPayments.length} {pendingPayments.length === 1 ? "pedido" : "pedidos"}</span></button>
+            <button aria-expanded={isPendingSectionOpen} className="pos-payment-order-section-title" onClick={() => setIsPendingSectionOpen((open) => !open)} type="button"><span className="pos-payment-order-section-label"><ChevronRight size={15} /><strong id="pending-payments-title">Pendientes</strong></span><span className="pos-payment-order-section-count">{pendingPayments.length} {pendingPayments.length === 1 ? "pedido" : "pedidos"}</span><b className="pos-payment-order-section-total">{formatCop(pendingTotal)}</b></button>
             {isPendingSectionOpen && (pendingPayments.length === 0 ? <p className="empty-state">No hay cobros pendientes.</p> : (
               <div className="pos-pending-payments-list">
                 {pendingPayments.map((order) => (
@@ -665,6 +667,7 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
                     <b>{formatCop(order.total_cop)}</b>
                     <span className="pos-pending-payment-actions">
                       <Link aria-label={`Editar ${order.code}`} className="icon-button" href={`/panel/pedidos/nuevo?edit=${encodeURIComponent(order.id)}`} title="Editar pedido pendiente"><Pencil size={15} /></Link>
+                      <CustomerReceiptPrintButton label="" orderCode={order.code} orderId={order.id} />
                       <button aria-label={`Cobrar ${order.code}`} className="pos-collect-payment-button" onClick={() => selectPayment(order)} title="Cobrar" type="button"><HandCoins size={16} /></button>
                     </span>
                     {orderItemsDetail(order)}
@@ -674,7 +677,7 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
             ))}
           </section>
           <section className="pos-payment-order-section" aria-labelledby="paid-payments-title">
-            <button aria-expanded={isPaidSectionOpen} className="pos-payment-order-section-title paid" onClick={() => setIsPaidSectionOpen((open) => !open)} type="button"><ChevronRight size={15} /><strong id="paid-payments-title">Cobrados hoy</strong><span>{paidTodayPayments.length} {paidTodayPayments.length === 1 ? "pedido" : "pedidos"}</span></button>
+            <button aria-expanded={isPaidSectionOpen} className="pos-payment-order-section-title paid" onClick={() => setIsPaidSectionOpen((open) => !open)} type="button"><span className="pos-payment-order-section-label"><ChevronRight size={15} /><strong id="paid-payments-title">Cobrados hoy</strong></span><span className="pos-payment-order-section-count">{paidTodayPayments.length} {paidTodayPayments.length === 1 ? "pedido" : "pedidos"}</span><b className="pos-payment-order-section-total">{formatCop(paidTodayTotal)}</b></button>
             {isPaidSectionOpen && (paidTodayPayments.length === 0 ? <p className="empty-state">No hay cobros registrados hoy.</p> : (
               <div className="pos-pending-payments-list paid">
                 {paidTodayPayments.map((order) => (
@@ -3620,12 +3623,13 @@ function ProductViewSettingsModal({
 }) {
   type SettingsTab = "products" | "pizzas" | "interface" | "printing" | "photos";
   const [activeTab, setActiveTab] = useState<SettingsTab>("products");
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
-
-  useEffect(() => {
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    if (typeof window === "undefined") return "dark";
     const savedTheme = window.localStorage.getItem("modo-pizzas-theme");
-    setTheme(savedTheme === "light" || savedTheme === "dark" ? savedTheme : document.documentElement.dataset.theme === "light" ? "light" : "dark");
-  }, []);
+    return savedTheme === "light" || savedTheme === "dark" ? savedTheme : document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  });
+
+  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
 
   function updateSetting(key: keyof ProductViewSettings, value: boolean) {
     onChange({ ...settings, [key]: value });

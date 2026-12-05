@@ -6319,34 +6319,51 @@ a {
   border-radius: 5px;
   color: var(--text);
   cursor: pointer;
-  display: flex;
+  display: grid;
   font-size: .8rem;
-  gap: 7px;
-  justify-content: space-between;
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   min-height: 30px;
-  padding: 4px 7px;
+  padding: 3px 7px;
   text-align: left;
   width: 100%;
 }
 
-.pos-payment-order-section-title > svg { flex: 0 0 auto; transition: transform .16s ease; }
-.pos-payment-order-section-title[aria-expanded="true"] > svg { transform: rotate(90deg); }
-.pos-payment-order-section-title > strong { margin-right: auto; }
+.pos-payment-order-section-label {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+  min-width: 0;
+}
+.pos-payment-order-section-label > svg { flex: 0 0 auto; transition: transform .16s ease; }
+.pos-payment-order-section-title[aria-expanded="true"] .pos-payment-order-section-label > svg { transform: rotate(90deg); }
 
-.pos-payment-order-section-title > span {
+.pos-payment-order-section-total {
+  border-left: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  color: var(--text);
+  font-size: .76rem;
+  justify-self: end;
+  margin-left: 6px;
+  padding-left: 6px;
+  white-space: nowrap;
+}
+
+.pos-payment-order-section-count {
   align-items: center;
   background: color-mix(in srgb, var(--accent) 18%, var(--surface-muted));
+  border-left: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
   border-radius: 999px;
   color: var(--accent-strong);
   display: inline-flex;
   font-size: .7rem;
   font-weight: 800;
   justify-content: center;
+  margin-left: 6px;
   min-width: 22px;
   padding: 2px 6px;
 }
 
-.pos-payment-order-section-title.paid > span {
+.pos-payment-order-section-title.paid .pos-payment-order-section-count {
   background: color-mix(in srgb, #10b981 18%, var(--surface-muted));
   color: #047857;
 }
@@ -6422,9 +6439,9 @@ a {
   border: 0;
   color: var(--text);
   display: inline-flex;
-  font-size: .76rem;
+  font-size: .72rem;
   font-weight: 800;
-  gap: 3px;
+  gap: 2px;
   justify-self: start;
   max-width: 100%;
   padding: 0;
@@ -6440,9 +6457,12 @@ a {
   color: var(--text);
   font: inherit;
   font-weight: 800;
-  height: 20px;
-  min-width: 34px;
-  padding: 0 2px;
+  height: 18px;
+  margin: 0;
+  min-width: 30px;
+  padding: 0;
+  text-align: center;
+  text-indent: 0;
 }
 .pos-pending-payment-table select:focus-visible { border-color: var(--accent); outline: none; }
 
@@ -6459,13 +6479,15 @@ a {
 .pos-pending-payment-actions {
   align-items: center;
   display: inline-flex;
-  gap: 3px;
+  gap: 2px;
   justify-content: end;
 }
 
-.pos-pending-payment-actions .icon-button {
-  height: 28px;
-  min-width: 28px;
+.pos-pending-payment-actions .icon-button,
+.pos-pending-payment-actions .kitchen-ticket-trigger {
+  height: 27px;
+  min-height: 27px;
+  min-width: 27px;
   padding: 0;
 }
 
@@ -6477,9 +6499,10 @@ a {
   color: var(--accent-foreground);
   cursor: pointer;
   display: inline-flex;
-  height: 28px;
+  height: 27px;
   justify-content: center;
-  min-width: 30px;
+  min-height: 27px;
+  min-width: 27px;
   padding: 0;
 }
 .pos-collect-payment-button:hover { background: color-mix(in srgb, var(--accent) 84%, var(--foreground)); }
@@ -6573,10 +6596,11 @@ a {
   display: inline-flex;
 }
 
-.pos-payment-order-actions .kitchen-ticket-trigger {
-  min-height: 32px;
-  min-width: 32px;
-  padding: 5px;
+.pos-payment-order-actions .kitchen-ticket-trigger,
+.pos-pending-payment-actions .kitchen-ticket-trigger {
+  min-height: 27px;
+  min-width: 27px;
+  padding: 0;
 }
 
 .pos-pending-payment-form {
@@ -9040,6 +9064,129 @@ a {
 @media (max-width: 700px) { .public-header { height: 58px; padding: 0 16px; }.public-header nav, .public-login { display: none; }.public-hero { min-height: 570px; grid-template-columns: 1fr; align-content: start; padding: 58px 24px 28px; }.public-hero h1 { font-size: 57px; }.public-hero p { font-size: 16px; }.public-hero-photo { justify-self: center; width: min(76vw,390px); margin-top: 10px; }.public-promos, .public-menu { padding: 42px 16px; }.public-menu-tools { display: grid; margin-bottom: 18px; }.public-category-strip { max-width: none; }.public-search { min-width: 0; }.public-card-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }.public-card-content { padding: 10px; }.public-card-content h3 { font-size: 16px; }.public-card-content p { display: none; }.public-card-content > div { display: grid; align-items: stretch; margin-top: 8px; }.public-card-content button { justify-content: center; }.public-promo-grid { grid-auto-flow: column; grid-auto-columns: 84%; overflow-x: auto; }.public-product-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }.public-site footer#info { padding-bottom: 92px; flex-direction: column; }.public-mobile-cart { position: fixed; z-index: 42; right: 12px; bottom: 12px; left: 12px; min-height: 54px; display: flex; align-items: center; justify-content: space-between; padding: 0 15px; border: 0; border-radius: 7px; background: var(--public-red); color: white; box-shadow: 0 10px 25px #0004; }.public-mobile-cart span { font-size: 13px; }.public-mobile-cart strong { font-size: 15px; }.public-overlay { padding: 0; align-items: end; }.public-configurator, .public-checkout { width: 100%; max-height: calc(100vh - 10px); border-radius: 14px 14px 0 0; }.public-config-body, .public-checkout-body { padding: 14px 16px; }.public-additions { grid-template-columns: 1fr; }.public-configurator footer, .public-checkout footer { padding: 11px 16px; }.public-configurator footer .public-primary, .public-checkout footer .public-primary { flex: 1; }.public-size-grid { grid-template-columns: repeat(2,1fr); }.public-cart-drawer { width: 100%; height: min(86vh,760px); border-radius: 14px 14px 0 0; }.public-business { grid-template-columns: 1fr; gap: 28px; padding: 48px 20px; }.public-hero-caption { right: 4%; bottom: 12%; }.public-hero-controls { right: 4%; bottom: 2%; }.public-whatsapp-form { padding: 12px 16px; } }
 
 .pos-products-settings-button { display: inline-grid; place-items: center; width: 42px; padding: 0; }
+
+/* Compacta Crear pedido en portátiles sin cambiar el flujo del pedido. */
+@media (min-width: 1200px) and (max-height: 800px) {
+  .worker-main:has(.pos-create-order-layout) {
+    padding: 4px 10px 10px;
+  }
+
+  .pos-layout {
+    gap: 10px;
+  }
+
+  .pos-catalog-panel,
+  .pos-cart-panel {
+    padding: 8px;
+  }
+
+  .pos-catalog-toolbar {
+    gap: 5px;
+    padding-bottom: 6px;
+  }
+
+  .pos-tabs {
+    gap: 5px;
+  }
+
+  .pos-tabs > button,
+  .pos-tabs > .pos-icon-tab {
+    min-height: 32px;
+    padding: 5px 8px;
+  }
+
+  .pos-tabs > .pos-icon-tab {
+    min-width: 34px;
+    padding-inline: 5px;
+  }
+
+  .pos-search,
+  .pos-search input {
+    min-height: 32px;
+  }
+
+  .pos-product-grid {
+    gap: 10px;
+    margin-top: 10px;
+    padding-bottom: 44px;
+  }
+
+  .pos-product-card {
+    min-height: 210px;
+  }
+
+  .pos-product-image,
+  .pos-product-placeholder {
+    height: 110px;
+  }
+
+  .pos-card-scale-0 .pos-product-image,
+  .pos-card-scale-0 .pos-product-placeholder {
+    height: 82px;
+  }
+
+  .pos-cart-panel {
+    gap: 6px;
+    max-height: calc(100dvh - 12px);
+    top: 4px;
+  }
+
+  .pos-cart-header {
+    min-height: 28px;
+    padding-bottom: 5px;
+  }
+
+  .pos-kind-grid {
+    gap: 4px;
+    padding-bottom: 6px;
+  }
+
+  .pos-kind-grid button,
+  .pos-cart-panel .pos-local-service button {
+    min-height: 30px;
+    padding-block: 3px;
+  }
+
+  .pos-client-grid,
+  .pos-cart-panel textarea {
+    gap: 5px;
+  }
+
+  .pos-client-grid input,
+  .pos-cart-panel textarea {
+    min-height: 34px;
+    padding-block: 5px;
+  }
+
+  .pos-pending-payments-panel {
+    gap: 6px;
+    max-height: min(560px, calc(100dvh - 72px));
+    padding: 7px;
+    top: calc(100% + 5px);
+  }
+
+  .pos-pending-payments-list {
+    gap: 4px;
+  }
+
+  .pos-pending-payments-list article {
+    gap: 4px;
+    padding: 4px;
+  }
+
+  .pos-pending-payments-list article > button {
+    min-height: 29px;
+    padding-inline: 6px;
+  }
+
+  .pos-pending-payment-actions .icon-button,
+  .pos-pending-payment-actions .kitchen-ticket-trigger,
+  .pos-collect-payment-button {
+    height: 25px;
+    min-height: 25px;
+    min-width: 25px;
+  }
+}
 .pos-products-settings-modal { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; max-width: min(640px, calc(100vw - 28px)); max-height: min(680px, calc(100dvh - 28px)); overflow: hidden; }
 .pos-products-settings-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 10px 16px 0; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
 .pos-products-settings-tabs button { align-items: center; background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--muted); display: inline-flex; flex: 0 0 auto; font-size: .78rem; font-weight: 750; gap: 6px; min-height: 36px; padding: 0 8px 8px; }

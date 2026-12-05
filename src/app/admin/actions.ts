@@ -336,11 +336,32 @@ export async function deleteUniversalMenuRecord(_previousState: FormActionState,
   if (table === "menu_family_items") {
     const { data: recipe, error: recipeError } = await supabase
       .from("menu_family_items")
-      .select("id")
+      .select("id, is_active")
       .eq("id", id)
       .eq("family_id", familyId)
       .maybeSingle();
     if (recipeError || !recipe) return { status: "error", message: universalMenuSchemaMessage(recipeError?.message ?? "La receta no pertenece a esta familia.") };
+    if (recipe.is_active) return { status: "error", message: "Desactiva la receta antes de eliminarla." };
+
+    const { data: soldDetail, error: soldDetailError } = await supabase
+      .from("pos_order_temporary_menu_details")
+      .select("id")
+      .eq("family_item_id", id)
+      .limit(1)
+      .maybeSingle();
+    if (soldDetailError) return { status: "error", message: universalMenuSchemaMessage(soldDetailError.message) };
+    if (soldDetail) return { status: "error", message: "No se puede eliminar una receta vinculada a ventas registradas." };
+
+    const cleanupTables = [
+      "menu_family_combo_component_options",
+      "menu_family_combo_components",
+      "menu_family_prices",
+      "pos_temporary_menu_catalog"
+    ];
+    for (const cleanupTable of cleanupTables) {
+      const { error: cleanupError } = await supabase.from(cleanupTable).delete().eq("family_item_id", id);
+      if (cleanupError) return { status: "error", message: universalMenuSchemaMessage(cleanupError.message) };
+    }
   }
   const { error } = await supabase.from(table).delete().eq("id", id);
   if (error) return { status: "error", message: universalMenuSchemaMessage(error.message) };
