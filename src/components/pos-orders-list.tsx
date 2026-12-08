@@ -493,6 +493,15 @@ function OrderSummary({ order }: { order: PosOrderListRow }) {
 function CancelOrderButton({ id }: { id: string }) {
   const [state, action] = useActionState(cancelPosOrder, initialState);
   const [confirming, setConfirming] = useState(false);
+  const [reintegrateStock, setReintegrateStock] = useState("");
+  const router = useRouter();
+
+  useEffect(() => {
+    if (state.status !== "success") return;
+    router.refresh();
+  }, [router, state.status]);
+
+  if (state.status === "success") return <span className="row-action-message success">{state.message}</span>;
   if (!confirming) {
     return <button className="icon-button danger-button" onClick={() => setConfirming(true)} title="Cancelar pedido" type="button"><Ban size={16} /></button>;
   }
@@ -500,16 +509,24 @@ function CancelOrderButton({ id }: { id: string }) {
     <form action={action} className="inline-form compact-confirm-actions">
       <input name="order_id" type="hidden" value={id} />
       <input name="reason" type="hidden" value="Cancelado desde listado" />
-      <SubmitCancelButton />
-      <button className="icon-button" onClick={() => setConfirming(false)} title="No cancelar" type="button"><X size={16} /></button>
+      <label className="cancel-stock-choice">
+        <span>Inventario</span>
+        <select name="reintegrate_stock" onChange={(event) => setReintegrateStock(event.target.value)} required value={reintegrateStock}>
+          <option value="">Elegir</option>
+          <option value="true">Reponer stock</option>
+          <option value="false">No reponer</option>
+        </select>
+      </label>
+      <SubmitCancelButton disabled={!reintegrateStock} />
+      <button className="icon-button" onClick={() => { setConfirming(false); setReintegrateStock(""); }} title="Volver" type="button"><X size={16} /></button>
       {state.status !== "idle" ? <span className={`row-action-message ${state.status}`}>{state.message}</span> : null}
     </form>
   );
 }
 
-function SubmitCancelButton() {
+function SubmitCancelButton({ disabled }: { disabled: boolean }) {
   const { pending } = useFormStatus();
-  return <button className="ghost-button danger-button compact-confirm-button" disabled={pending} type="submit">{pending ? "Cancelando..." : "Confirmar"}</button>;
+  return <button className="ghost-button danger-button compact-confirm-button" disabled={disabled || pending} type="submit">{pending ? "Cancelando..." : "Confirmar"}</button>;
 }
 
 function DeletePosOrderTestModal({
@@ -526,15 +543,13 @@ function DeletePosOrderTestModal({
   preview: PosOrderTestDeletionPreview | null;
 }) {
   const [state, action] = useActionState(deletePosOrderForTesting, initialState);
-  const [selectedIds, setSelectedIds] = useState<string[]>(() => preview?.consumptions.map((allocation) => allocation.allocation_id) ?? []);
-  const [reason, setReason] = useState("system_test");
-  const [reasonDetail, setReasonDetail] = useState("");
+  const [cancelState, cancelAction] = useActionState(cancelPosOrder, initialState);
   const [confirming, setConfirming] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [reintegrateStock, setReintegrateStock] = useState("");
   const [localError, setLocalError] = useState("");
   const router = useRouter();
   const allocations = useMemo(() => preview?.consumptions ?? [], [preview]);
-  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const retainedCount = allocations.length - selectedIds.length;
   const groupedAllocations = useMemo(() => {
     const groups = new Map<string, typeof allocations>();
     for (const allocation of allocations) {
@@ -555,44 +570,26 @@ function DeletePosOrderTestModal({
     return () => window.clearTimeout(timeout);
   }, [onClose, router, state.status]);
 
-  const setSelection = (allocationId: string, selected: boolean) => {
-    setConfirming(false);
-    setLocalError("");
-    setSelectedIds((current) => selected ? [...new Set([...current, allocationId])] : current.filter((id) => id !== allocationId));
-  };
+  useEffect(() => {
+    if (cancelState.status !== "success") return;
+    const timeout = window.setTimeout(() => {
+      onClose();
+      router.refresh();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [cancelState.status, onClose, router]);
 
-  const selectAll = () => {
-    setSelectedIds(allocations.map((allocation) => allocation.allocation_id));
-    setConfirming(false);
-    setLocalError("");
-  };
-  const clearSelection = () => {
-    setSelectedIds([]);
-    setConfirming(false);
-    setLocalError("");
-  };
   const openFinalConfirmation = () => {
-    if (retainedCount > 0 && (!reason || (reason === "other" && !reasonDetail.trim()))) {
-      setLocalError(reason === "other" ? "Describe el otro motivo de la salida de inventario." : "Selecciona el motivo de los consumos que permanecerán como salida.");
-      return;
-    }
     setLocalError("");
     setConfirming(true);
   };
-
-  const selectedSummary = selectedIds.length === allocations.length
-    ? "Se reintegrará todo el inventario a sus fuentes originales."
-    : selectedIds.length === 0
-      ? "Los consumos permanecerán descontados como salida de inventario."
-      : "Reintegro parcial: solo volverán los consumos seleccionados.";
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <form action={action} aria-label={`Eliminar pedido ${order.code} en modo pruebas`} aria-modal="true" className="modal-panel order-test-delete-modal" role="dialog" onMouseDown={(event) => event.stopPropagation()}>
         <input name="order_id" type="hidden" value={order.id} />
-        <input name="reintegrated_allocation_ids" type="hidden" value={JSON.stringify(selectedIds)} />
-        <input name="loss_reason" type="hidden" value={retainedCount > 0 ? reason : ""} />
-        <input name="loss_reason_detail" type="hidden" value={retainedCount > 0 ? reasonDetail : ""} />
+        <input name="reason" type="hidden" value="Cancelado desde eliminación de pedido" />
+        <input name="reintegrate_stock" type="hidden" value={reintegrateStock} />
         <header className="modal-header">
           <div>
             <strong>Eliminar pedido {order.code}</strong>
@@ -628,22 +625,18 @@ function DeletePosOrderTestModal({
             {preview && allocations.length === 0 ? <p className="empty-state">Este pedido no tiene asignaciones de inventario registradas.</p> : null}
             {preview && allocations.length > 0 ? (
               <>
-                <div className="inline-actions">
-                  <button className="ghost-button" onClick={selectAll} type="button">Seleccionar todo</button>
-                  <button className="ghost-button" onClick={clearSelection} type="button">Quitar selección</button>
-                </div>
-                <p className="order-test-delete-selection-summary">{selectedSummary}</p>
+                <p className="order-test-delete-selection-summary">Al eliminar, se repondrán todos los consumos a sus fuentes originales.</p>
                 <div className="order-test-delete-consumption-list">
                   {groupedAllocations.map((group) => (
                     <section className="order-test-delete-consumption-group" key={group[0].allocation_id}>
                       {group[0].combo_name ? <small className="order-test-delete-combo">{group[0].combo_name}</small> : null}
                       <h4>{group[0].item_name}</h4>
                       {group.map((allocation) => (
-                        <label className={`order-test-delete-consumption ${selectedSet.has(allocation.allocation_id) ? "selected" : ""}`} key={allocation.allocation_id}>
-                          <input checked={selectedSet.has(allocation.allocation_id)} onChange={(event) => setSelection(allocation.allocation_id, event.target.checked)} type="checkbox" />
+                        <div className="order-test-delete-consumption selected" key={allocation.allocation_id}>
+                          <CheckCircle2 aria-hidden="true" size={18} />
                           <span className="order-test-delete-consumption-main"><strong>{allocation.source_name}</strong><small>{formatStockQuantity(allocation.quantity_base, allocation.base_unit)} · {allocation.origin_label}</small></span>
-                          <span className="order-test-delete-consumption-state">{selectedSet.has(allocation.allocation_id) ? "Reintegrar" : "Conservar salida"}</span>
-                        </label>
+                          <span className="order-test-delete-consumption-state">Reintegrar</span>
+                        </div>
                       ))}
                     </section>
                   ))}
@@ -652,32 +645,30 @@ function DeletePosOrderTestModal({
             ) : null}
           </section>
 
-          {preview && retainedCount > 0 ? (
-            <section className="order-test-delete-section order-test-delete-reason" aria-label="Motivo de la salida">
-              <h3>Motivo de los consumos no reintegrados</h3>
-              <div className="form-grid">
-                <div className="field">
-                  <label>Motivo</label>
-                  <select onChange={(event) => { setReason(event.target.value); setConfirming(false); }} value={reason}>
-                    <option value="loss_total">Pérdida total</option>
-                    <option value="prepared_product">Producto preparado</option>
-                    <option value="damaged_product">Producto dañado</option>
-                    <option value="system_test">Prueba de sistema</option>
-                    <option value="other">Otro</option>
-                  </select>
-                </div>
-                {reason === "other" ? <div className="field"><label>Descripción</label><input onChange={(event) => { setReasonDetail(event.target.value); setConfirming(false); }} value={reasonDetail} /></div> : null}
-              </div>
+          {confirming ? <section className="order-test-delete-confirmation"><strong>Esta acción eliminará {order.code} del sistema de pruebas.</strong><span>Se repondrán {allocations.length} asignación(es) de consumo. El sistema conservará el registro de auditoría de la operación.</span></section> : null}
+          {cancelling ? (
+            <section className="order-test-delete-confirmation" aria-label="Decisión de inventario al cancelar">
+              <strong>¿Qué hacemos con el inventario consumido?</strong>
+              <label className="field">
+                <span>Al cancelar este pedido</span>
+                <select onChange={(event) => setReintegrateStock(event.target.value)} required value={reintegrateStock}>
+                  <option value="">Selecciona una opción</option>
+                  <option value="true">Reponer los consumos al stock</option>
+                  <option value="false">No reponer; conservarlos como salida</option>
+                </select>
+              </label>
             </section>
           ) : null}
-
-          {confirming ? <section className="order-test-delete-confirmation"><strong>Esta acción eliminará {order.code} del sistema de pruebas.</strong><span>Se reintegrarán {selectedIds.length} consumo(s) y {retainedCount} permanecerán como salida.</span></section> : null}
           {localError ? <p className="form-status error">{localError}</p> : null}
           {state.status !== "idle" ? <p className={`form-status ${state.status}`}>{state.message}</p> : null}
+          {cancelState.status !== "idle" ? <p className={`form-status ${cancelState.status}`}>{cancelState.message}</p> : null}
         </div>
         <footer className="modal-footer">
-          {confirming ? <button className="secondary-button" onClick={() => setConfirming(false)} type="button">Volver</button> : <button className="secondary-button" onClick={onClose} type="button">Cancelar</button>}
-          {confirming ? <DeleteTestOrderSubmitButton disabled={loading || Boolean(error)} /> : <button className="primary-button danger-button" disabled={loading || Boolean(error) || !preview} onClick={openFinalConfirmation} type="button">Eliminar pedido</button>}
+          <button className="secondary-button" onClick={confirming ? () => setConfirming(false) : cancelling ? () => { setCancelling(false); setReintegrateStock(""); } : onClose} type="button">Volver</button>
+          {!confirming && !cancelling ? <button className="secondary-button danger-button" disabled={loading} onClick={() => setCancelling(true)} type="button">Cancelar pedido</button> : null}
+          {cancelling ? <button className="secondary-button danger-button" disabled={loading || !reintegrateStock} formAction={cancelAction} type="submit">Confirmar cancelación</button> : null}
+          {!confirming && !cancelling ? <button className="primary-button danger-button" disabled={loading || Boolean(error) || !preview} onClick={openFinalConfirmation} type="button">Eliminar</button> : null}
+          {confirming ? <DeleteTestOrderSubmitButton disabled={loading || Boolean(error)} /> : null}
         </footer>
       </form>
     </div>

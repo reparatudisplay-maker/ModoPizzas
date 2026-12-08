@@ -3462,6 +3462,21 @@ a {
   padding-inline: 8px;
 }
 
+.cancel-stock-choice {
+  display: grid;
+  gap: 2px;
+  min-width: 120px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  text-align: left;
+}
+
+.cancel-stock-choice select {
+  min-height: 32px;
+  padding: 3px 22px 3px 6px;
+  font-size: 0.78rem;
+}
+
 .menu-pizzas-table .inventory-product-photo,
 .menu-pizzas-table .inventory-photo-placeholder {
   flex: 0 0 auto;
@@ -3955,8 +3970,17 @@ a {
 .purchase-modal {
   grid-template-rows: auto minmax(0, 1fr);
   width: min(1240px, calc(100vw - 28px));
+  min-width: 0;
   max-height: min(820px, calc(100dvh - 28px));
   overflow: hidden;
+}
+
+.purchase-modal > *,
+.purchase-form-layout,
+.purchase-invoice-details,
+.purchase-lines-section,
+.purchase-form-footer {
+  min-width: 0;
 }
 
 .purchase-invoice-details,
@@ -4362,12 +4386,21 @@ a {
 }
 
 @media (max-width: 680px) {
+  .purchase-modal-backdrop {
+    padding: 8px;
+  }
+
   .purchase-modal {
-    width: calc(100vw - 16px);
+    width: 100%;
+    max-width: calc(100dvw - 16px);
     max-height: calc(100dvh - 16px);
   }
 
-  .purchase-form-layout { padding: 8px; }
+  .purchase-modal > .modal-header { gap: 8px; padding: 10px; }
+  .purchase-modal > .modal-header strong { font-size: .95rem; }
+  .purchase-modal > .modal-header span { font-size: .78rem; }
+  .purchase-form-layout { gap: 6px; padding: 7px; }
+  .purchase-invoice-details { padding: 8px; }
   .purchase-invoice-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .purchase-date-field,
   .purchase-supplier-field,
@@ -4376,17 +4409,34 @@ a {
   .purchase-invoice-grid .purchase-invoice-photo-field { grid-column: auto; }
   .purchase-notes-field { grid-column: 1 / -1; }
   .purchase-invoice-grid .purchase-invoice-photo-field { grid-column: 1 / -1; }
-  .purchase-lines-section { padding: 8px; }
-  .purchase-lines-section .section-title-row { align-items: flex-start; }
-  .purchase-line-grid { grid-template-columns: 26px minmax(0, 1fr) minmax(0, 1fr) 34px; }
-  .purchase-line-grid .product-autocomplete { grid-column: 2 / -1; }
+  .purchase-lines-section { gap: 6px; padding: 7px; }
+  .purchase-lines-section .section-title-row { align-items: center; gap: 6px; }
+  .purchase-lines-section .section-title-row h3 { font-size: .95rem; }
+  .purchase-lines-section .section-title-row p { font-size: .74rem; }
+  .purchase-lines-section .section-title-row > button { flex: 0 0 auto; min-height: 34px; padding: 6px 8px; }
+  .purchase-lines-list { gap: 6px; }
+  .purchase-line-grid {
+    align-items: end;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .purchase-line-grid .purchase-line-index { grid-column: 1; grid-row: 1; justify-self: start; }
+  .purchase-line-grid .purchase-line-remove { grid-column: 2; grid-row: 1; justify-self: end; }
+  .purchase-line-grid .product-autocomplete { grid-column: 1 / -1; grid-row: 2; }
   .purchase-line-grid .product-autocomplete + .field,
   .purchase-line-grid .product-autocomplete + .field + .field { grid-column: auto; }
-  .purchase-line-grid .purchase-line-calculation { grid-column: 2 / -1; }
-  .purchase-cost-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .purchase-cost-summary strong { grid-column: 1 / -1; }
-  .purchase-form-actions { display: grid; grid-template-columns: 1fr 1.3fr; }
-  .purchase-form-actions > * { width: 100%; }
+  .purchase-line-grid .purchase-line-calculation { grid-column: 1 / -1; }
+  .purchase-line-grid .field > label { font-size: .7rem; }
+  .purchase-line-grid input,
+  .purchase-line-grid select { width: 100%; min-width: 0; font-size: .82rem; }
+  .purchase-cost-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px 8px; padding: 7px; }
+  .purchase-cost-summary > span,
+  .purchase-cost-summary > strong { min-width: 0; font-size: .82rem; }
+  .purchase-cost-summary small { font-size: .66rem; }
+  .purchase-cost-summary strong { grid-column: 1 / -1; grid-template-columns: 1fr auto; align-items: center; }
+  .purchase-form-footer { gap: 5px; }
+  .purchase-form-actions { grid-template-columns: minmax(0, .75fr) minmax(0, 1.25fr); gap: 6px; }
+  .purchase-form-actions > * { width: 100%; min-width: 0; min-height: 38px; padding-inline: 6px; font-size: .82rem; }
 }
 
 .category-modal {

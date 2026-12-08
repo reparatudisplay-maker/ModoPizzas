@@ -4172,16 +4172,29 @@ export async function cancelPosOrder(_previousState: FormActionState, formData: 
   const supabase = await createServerSupabaseClient();
   const orderId = getString(formData, "order_id");
   const reason = getString(formData, "reason");
+  const reintegrateStockValue = getString(formData, "reintegrate_stock");
   if (!orderId) return { status: "error", message: "Pedido no valido." };
+  if (reintegrateStockValue !== "true" && reintegrateStockValue !== "false") {
+    return { status: "error", message: "Indica si deseas reponer el inventario al cancelar." };
+  }
 
-  const { error } = await supabase.rpc("cancel_pos_order", {
+  const { data, error } = await supabase.rpc("cancel_pos_order_with_stock_decision", {
     p_order_id: orderId,
-    p_reason: upperText(reason)
+    p_reason: upperText(reason),
+    p_reintegrate_stock: reintegrateStockValue === "true"
   });
 
   if (error) return { status: "error", message: error.message };
   revalidateOrderMutation();
-  return { status: "success", message: "Pedido cancelado correctamente." };
+  revalidateInventory();
+  const result = (data ?? {}) as { already_cancelled?: boolean; reintegrated?: boolean; inventory_adjustment_count?: number };
+  if (result.already_cancelled) return { status: "success", message: "El pedido ya estaba cancelado; no se duplicaron movimientos de inventario." };
+  return {
+    status: "success",
+    message: result.reintegrated
+      ? "Pedido cancelado y consumos repuestos al inventario."
+      : `Pedido cancelado sin reponer inventario. Se registraron ${Number(result.inventory_adjustment_count ?? 0)} ajustes de salida auditables.`
+  };
 }
 
 export async function getKitchenTicket(orderId: string): Promise<KitchenTicketState> {
@@ -4429,23 +4442,10 @@ export async function deletePosOrderForTesting(_previousState: FormActionState, 
   const orderId = getString(formData, "order_id");
   if (!orderId) return { status: "error", message: "Pedido no válido." };
 
-  let reintegratedAllocationIds: string[] = [];
-  try {
-    const parsed = JSON.parse(getString(formData, "reintegrated_allocation_ids") || "[]");
-    if (!Array.isArray(parsed) || parsed.some((value) => typeof value !== "string")) {
-      return { status: "error", message: "La selección de consumos no es válida." };
-    }
-    reintegratedAllocationIds = [...new Set(parsed)];
-  } catch {
-    return { status: "error", message: "La selección de consumos no es válida." };
-  }
-
   const supabase = await createServerSupabaseClient();
-  const { data, error } = await supabase.rpc("delete_pos_order_for_testing", {
+  const { data, error } = await supabase.rpc("delete_pos_order_reintegrating_stock", {
     p_order_id: orderId,
-    p_reintegrated_allocation_ids: reintegratedAllocationIds,
-    p_reason_code: getOptionalString(formData, "loss_reason"),
-    p_reason_detail: getOptionalString(formData, "loss_reason_detail")
+    p_reason: getOptionalString(formData, "reason")
   });
   if (error) return { status: "error", message: error.message };
 
@@ -4456,7 +4456,7 @@ export async function deletePosOrderForTesting(_previousState: FormActionState, 
   revalidatePath("/panel/reportes");
   return {
     status: "success",
-    message: `Pedido eliminado. ${Number(result.reintegrated_allocation_count ?? 0)} consumo(s) reintegrado(s) y ${Number(result.retained_allocation_count ?? 0)} conservado(s) como salida.`
+    message: `Pedido eliminado. Se reintegraron ${Number(result.reintegrated_allocation_count ?? 0)} consumo(s); la operación y sus pagos quedaron auditados.`
   };
 }
 
