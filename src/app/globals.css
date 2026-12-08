@@ -3960,10 +3960,11 @@ a {
 
 .purchase-form-layout {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(150px, 1fr) auto;
   min-height: 0;
   gap: 8px;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 10px 12px 12px;
 }
 
@@ -4090,7 +4091,7 @@ a {
 .purchase-lines-section {
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
-  min-height: 0;
+  min-height: 150px;
   gap: 8px;
   overflow: hidden;
 }
@@ -4399,7 +4400,17 @@ a {
   .purchase-modal > .modal-header { gap: 8px; padding: 10px; }
   .purchase-modal > .modal-header strong { font-size: .95rem; }
   .purchase-modal > .modal-header span { font-size: .78rem; }
-  .purchase-form-layout { gap: 6px; padding: 7px; }
+  .purchase-form-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 7px;
+  }
+  .purchase-invoice-details,
+  .purchase-lines-section,
+  .purchase-form-footer { flex: 0 0 auto; }
   .purchase-invoice-details { padding: 8px; }
   .purchase-invoice-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .purchase-date-field,
@@ -4409,12 +4420,12 @@ a {
   .purchase-invoice-grid .purchase-invoice-photo-field { grid-column: auto; }
   .purchase-notes-field { grid-column: 1 / -1; }
   .purchase-invoice-grid .purchase-invoice-photo-field { grid-column: 1 / -1; }
-  .purchase-lines-section { gap: 6px; padding: 7px; }
+  .purchase-lines-section { min-height: 0; overflow: visible; gap: 6px; padding: 7px; }
   .purchase-lines-section .section-title-row { align-items: center; gap: 6px; }
   .purchase-lines-section .section-title-row h3 { font-size: .95rem; }
   .purchase-lines-section .section-title-row p { font-size: .74rem; }
   .purchase-lines-section .section-title-row > button { flex: 0 0 auto; min-height: 34px; padding: 6px 8px; }
-  .purchase-lines-list { gap: 6px; }
+  .purchase-lines-list { overflow: visible; gap: 6px; }
   .purchase-line-grid {
     align-items: end;
     grid-template-columns: repeat(2, minmax(0, 1fr));
