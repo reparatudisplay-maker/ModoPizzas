@@ -80,21 +80,48 @@ export async function loadFundBalances(supabase: SupabaseServerClient, funds: Ar
   );
 }
 
-export async function loadShiftSales(supabase: SupabaseServerClient, openedAt: string): Promise<ShiftSaleRow[]> {
-  const { data, error } = await supabase
-    .from("pos_orders")
-    .select("id, code, kind, payment_method, total_cop, created_at, pos_order_items(id, quantity, product_name_snapshot, unit_price_cop, line_subtotal_cop)")
-    .gte("created_at", openedAt)
-    .neq("status", "cancelled")
-    .order("created_at", { ascending: true });
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as Array<ShiftSaleRow & { pos_order_items?: ShiftSaleRow["items"] }>).map((sale) => ({
+export async function loadShiftSales(supabase: SupabaseServerClient, periodStart: string): Promise<ShiftSaleRow[]> {
+  const [ordersResult, paymentsResult] = await Promise.all([
+    supabase
+      .from("pos_orders")
+      .select("id, code, kind, payment_method, total_cop, created_at, pos_order_items(id, quantity, product_name_snapshot, unit_price_cop, line_subtotal_cop)")
+      .gte("created_at", periodStart)
+      .neq("status", "cancelled")
+      .order("created_at", { ascending: true }),
+    supabase
+      .from("pos_order_payments")
+      .select("order_id, created_at")
+      .gte("created_at", periodStart)
+  ]);
+  if (ordersResult.error) throw new Error(ordersResult.error.message);
+  if (paymentsResult.error) throw new Error(paymentsResult.error.message);
+
+  const paymentTimes = new Map<string, string>();
+  for (const payment of paymentsResult.data ?? []) {
+    const current = paymentTimes.get(payment.order_id);
+    if (!current || payment.created_at > current) paymentTimes.set(payment.order_id, payment.created_at);
+  }
+
+  const existingIds = new Set((ordersResult.data ?? []).map((sale) => sale.id));
+  const earlierPaidOrderIds = [...paymentTimes.keys()].filter((id) => !existingIds.has(id));
+  const earlierOrdersResult = earlierPaidOrderIds.length
+    ? await supabase
+        .from("pos_orders")
+        .select("id, code, kind, payment_method, total_cop, created_at, pos_order_items(id, quantity, product_name_snapshot, unit_price_cop, line_subtotal_cop)")
+        .in("id", earlierPaidOrderIds)
+        .neq("status", "cancelled")
+    : { data: [], error: null };
+  if (earlierOrdersResult.error) throw new Error(earlierOrdersResult.error.message);
+
+  const sales = [...(ordersResult.data ?? []), ...(earlierOrdersResult.data ?? [])]
+    .sort((a, b) => (paymentTimes.get(a.id) ?? a.created_at).localeCompare(paymentTimes.get(b.id) ?? b.created_at));
+  return (sales as Array<ShiftSaleRow & { pos_order_items?: ShiftSaleRow["items"] }>).map((sale) => ({
     id: sale.id,
     code: sale.code,
     kind: sale.kind,
     payment_method: sale.payment_method,
     total_cop: Number(sale.total_cop ?? 0),
-    created_at: sale.created_at,
+    created_at: paymentTimes.get(sale.id) ?? sale.created_at,
     items: (sale.pos_order_items ?? []).map((item) => ({
       id: item.id,
       quantity: Number(item.quantity ?? 0),
@@ -105,11 +132,11 @@ export async function loadShiftSales(supabase: SupabaseServerClient, openedAt: s
   }));
 }
 
-export async function loadShiftPlatformReceivables(supabase: SupabaseServerClient, openedAt: string): Promise<PlatformShiftReceivableRow[]> {
+export async function loadShiftPlatformReceivables(supabase: SupabaseServerClient, periodStart: string): Promise<PlatformShiftReceivableRow[]> {
   const { data, error } = await supabase
     .from("platform_receivables")
     .select("id, platform, gross_cop, estimated_commission_cop, net_expected_cop, status, pos_orders!inner(created_at), platform_settlement_allocations(net_cop)")
-    .gte("pos_orders.created_at", openedAt);
+    .gte("pos_orders.created_at", periodStart);
   if (error) throw new Error(error.message);
   return (data ?? []).map((row) => ({
     id: row.id,

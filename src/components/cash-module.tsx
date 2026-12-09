@@ -509,7 +509,7 @@ function CashMovementModal({ mode, sessionId, onClose }: { mode: "income" | "wit
           </div>
           <div className="field">
             <label>Valor</label>
-            <input inputMode="decimal" min="0.01" name="amount_cop" placeholder="$ 0" required type="number" />
+            <input inputMode="numeric" min="1" name="amount_cop" placeholder="$ 0" required step="1" type="number" />
           </div>
           <div className="field">
             <label>Destino</label>

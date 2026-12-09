@@ -12,6 +12,17 @@ type SessionRecord = Omit<CashSessionRow, "cash_register_name" | "opened_by_name
   opened_by: string | null;
 };
 
+function startOfBogotaDay(dateValue: string) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Bogota",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(new Date(dateValue));
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
+  return new Date(`${value("year")}-${value("month")}-${value("day")}T00:00:00-05:00`).toISOString();
+}
+
 export default async function CashStatusPage() {
   const supabase = await createServerSupabaseClient();
   const { user, roleNames, moduleKeys } = await requirePanelAccess(supabase, "caja");
@@ -38,12 +49,22 @@ export default async function CashStatusPage() {
 
   const openSessionRecord = sessionResult.data as unknown as SessionRecord | null;
   const openSession = await hydrateCashSession(supabase, openSessionRecord);
+  const previousSessionClose = openSessionRecord
+    ? ((closedSessionsResult.data ?? []) as unknown as SessionRecord[]).find((session) =>
+        session.cash_register_id === openSessionRecord.cash_register_id &&
+        session.closed_at !== null &&
+        session.closed_at <= openSessionRecord.opened_at
+      )?.closed_at ?? null
+    : null;
+  const salesPeriodStart = openSession
+    ? previousSessionClose ?? startOfBogotaDay(openSession.opened_at)
+    : null;
   const [movements, counts, fundBalances, sales, platformReceivables, closedSessions] = await Promise.all([
     openSession ? loadCashMovements(supabase, openSession.id) : Promise.resolve([]),
     openSession ? loadCashCounts(supabase, openSession.id) : Promise.resolve([]),
     loadFundBalances(supabase, (fundsResult.data ?? []) as Array<{ id: string; name: string }>),
-    openSession ? loadShiftSales(supabase, openSession.opened_at) : Promise.resolve([]),
-    openSession ? loadShiftPlatformReceivables(supabase, openSession.opened_at) : Promise.resolve([]),
+    salesPeriodStart ? loadShiftSales(supabase, salesPeriodStart) : Promise.resolve([]),
+    salesPeriodStart ? loadShiftPlatformReceivables(supabase, salesPeriodStart) : Promise.resolve([]),
     Promise.all(((closedSessionsResult.data ?? []) as unknown as SessionRecord[]).map((session) => hydrateCashSession(supabase, session)))
   ]);
 
