@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { getKitchenTicket, getPosOrderReceipt, getPrintTemplates, type PosOrderReceipt } from "@/app/admin/actions";
 import { KitchenTicketDocument } from "@/components/kitchen-ticket-print";
@@ -92,7 +92,7 @@ function CustomerReceiptPreview({ onClose, receipt, template, previewOnly = fals
     }
   };
 
-  const handlePrint = async () => {
+  const handlePrint = useCallback(async () => {
     setPrintError("");
     setPrintMessage("");
     if (!receiptRef.current) {
@@ -117,7 +117,7 @@ function CustomerReceiptPreview({ onClose, receipt, template, previewOnly = fals
     if (result === "shared") setPrintMessage("PDF térmico listo para compartir o imprimir.");
     else if (result === "opened") setPrintMessage("PDF térmico abierto para imprimir desde el visor.");
     else if (result !== "cancelled") setPrintError("No se pudo preparar el PDF térmico.");
-  };
+  }, [receipt.order.code, template]);
 
   if (typeof document === "undefined") return null;
 
@@ -181,6 +181,7 @@ export function CustomerReceiptPdfButton(props: { orderCode: string; orderId: st
 }
 export function PostPaymentPrintJob({ job, onClose, onError }: { job: PaymentPrintJob; onClose: () => void; onError: (message: string) => void }) {
   const [documents, setDocuments] = useState<Array<{ kind: "kitchen" | "receipt"; node: ReactNode }>>([]);
+  const [loadingDocuments, setLoadingDocuments] = useState(true);
   const printRootRef = useRef<HTMLDivElement>(null);
   const [printError, setPrintError] = useState("");
   const [printMessage, setPrintMessage] = useState("");
@@ -196,6 +197,7 @@ export function PostPaymentPrintJob({ job, onClose, onError }: { job: PaymentPri
         getPrintTemplates()
       ]);
       if (!active) return;
+      setLoadingDocuments(false);
 
       const nextDocuments: Array<{ kind: "kitchen" | "receipt"; node: ReactNode }> = [];
       const errors: string[] = [];
@@ -210,7 +212,9 @@ export function PostPaymentPrintJob({ job, onClose, onError }: { job: PaymentPri
         else errors.push(ticketResult.message);
       }
       if (nextDocuments.length === 0) {
-        onError(errors.join(" ") || "No se pudo preparar la impresión.");
+        const message = errors.join(" ") || "No se pudo preparar la impresión.";
+        setPrintError(message);
+        onError(message);
         return;
       }
 
@@ -221,7 +225,7 @@ export function PostPaymentPrintJob({ job, onClose, onError }: { job: PaymentPri
     return () => { active = false; };
   }, [job, onError]);
 
-  const handlePrint = async () => {
+  const handlePrint = useCallback(async () => {
     if (documents.length === 0 || !printRootRef.current) return false;
     setPrintError("");
     setPrintMessage("");
@@ -249,7 +253,7 @@ export function PostPaymentPrintJob({ job, onClose, onError }: { job: PaymentPri
     } finally {
       setPrinting(false);
     }
-  };
+  }, [documents, onError]);
 
   useEffect(() => {
     if (job.preview !== false || documents.length === 0 || directPrintStartedRef.current) return;
@@ -257,7 +261,7 @@ export function PostPaymentPrintJob({ job, onClose, onError }: { job: PaymentPri
     void handlePrint().then((printed) => { if (printed) onClose(); });
   }, [documents, handlePrint, job.preview, onClose]);
 
-  if (documents.length === 0) return null;
+  if (documents.length === 0 && job.preview === false) return null;
   if (job.preview === false) {
     return <div aria-hidden="true" className="post-payment-print-root" ref={printRootRef}>{documents.map((document) => <div className="post-payment-print-document" key={document.kind}>{document.node}</div>)}</div>;
   }
@@ -266,8 +270,9 @@ export function PostPaymentPrintJob({ job, onClose, onError }: { job: PaymentPri
       <section aria-label="Vista previa de impresión" aria-modal="true" className="modal-panel kitchen-ticket-preview-modal" role="dialog">
         <header className="modal-header kitchen-ticket-preview-header">
           <div><strong>Vista previa de impresión</strong><span>Formato térmico de 58 mm</span></div>
-          <div className="kitchen-ticket-preview-header-actions"><button className="ghost-button kitchen-ticket-header-print" disabled={printing} onClick={() => void handlePrint()} type="button"><Printer size={17} /> {printing ? "Imprimiendo..." : "Imprimir"}</button><button className="icon-button kitchen-ticket-print-action" onClick={onClose} title="Cerrar vista previa" type="button"><X size={18} /></button></div>
+          <div className="kitchen-ticket-preview-header-actions"><button className="ghost-button kitchen-ticket-header-print" disabled={printing || documents.length === 0} onClick={() => void handlePrint()} type="button"><Printer size={17} /> {printing ? "Imprimiendo..." : "Imprimir"}</button><button className="icon-button kitchen-ticket-print-action" onClick={onClose} title="Cerrar vista previa" type="button"><X size={18} /></button></div>
         </header>
+        {loadingDocuments ? <div aria-live="polite" className="post-payment-print-loading"><LoaderCircle className="spin" size={20} />Preparando el ticket y la comanda…</div> : null}
         <div className="kitchen-ticket-print-root post-payment-preview-root">
           {documents.map((document) => <div className="post-payment-preview-document" key={`preview-${document.kind}`}>{document.node}</div>)}
         </div>
@@ -278,7 +283,7 @@ export function PostPaymentPrintJob({ job, onClose, onError }: { job: PaymentPri
         {printError ? <p className="form-status error">{printError}</p> : null}
         <footer className="modal-footer kitchen-ticket-preview-footer">
           <button className="ghost-button" onClick={onClose} type="button">Cerrar</button>
-          <button className="primary-button" disabled={printing} onClick={() => void handlePrint()} type="button"><Printer size={17} /> {printing ? "Imprimiendo..." : "Imprimir documentos"}</button>
+          <button className="primary-button" disabled={printing || documents.length === 0} onClick={() => void handlePrint()} type="button"><Printer size={17} /> {printing ? "Imprimiendo..." : "Imprimir documentos"}</button>
         </footer>
       </section>
     </div>

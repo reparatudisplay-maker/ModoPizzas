@@ -6,12 +6,13 @@ import { Fragment, type CSSProperties, type FormEvent, type ReactNode } from "re
 import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { flushSync, useFormStatus } from "react-dom";
 import { useRouter } from "next/navigation";
-import { BadgePercent, Banknote, Bike, CarFront, CheckCircle2, ChevronLeft, ChevronRight, Clock, CupSoda, Drumstick, Edit3, HandCoins, Landmark, Minus, Moon, PackagePlus, PackageSearch, Pencil, Pizza, Plus, Printer, ReceiptText, Repeat2, RotateCcw, Sandwich, Search, Settings, ShoppingBag, ShoppingCart, Star, Store, Sun, Truck, WalletCards, X, Zap } from "lucide-react";
-import { createPosOrder, getPosInventoryConsumptionPreview, openCashSessionAction, savePosPizzaImage, savePosProductViewSettings, updatePendingPosOrderTable, updatePosOrderPaymentMethod, type FormActionState, type PosInventoryConsumptionPreview, type PosOrderActionState, type PosStockShortage } from "@/app/admin/actions";
+import { BadgePercent, Banknote, Bike, Bluetooth, CarFront, CheckCircle2, ChevronLeft, ChevronRight, Clock, CupSoda, Drumstick, Edit3, HandCoins, Landmark, LoaderCircle, Minus, Moon, PackagePlus, PackageSearch, Pencil, Pizza, Plus, Printer, ReceiptText, Repeat2, RotateCcw, Sandwich, Search, Settings, ShoppingBag, ShoppingCart, Star, Store, Sun, Truck, WalletCards, X, Zap } from "lucide-react";
+import { createPosOrder, getPosInventoryConsumptionPreview, openCashSessionAction, savePosPizzaImage, savePosProductViewSettings, updatePendingPosOrderTable, updatePosOrderCashierControls, updatePosOrderPaymentMethod, type FormActionState, type PosInventoryConsumptionPreview, type PosOrderActionState, type PosStockShortage } from "@/app/admin/actions";
 import { formatColombianNumber, formatCop } from "@/lib/format";
 import { normalizeMasterText, uppercaseMasterName } from "@/lib/master-normalization";
 import { formatStockQuantity, type StockUnit } from "@/lib/units";
 import { temporaryItemsForFamily, type TemporaryMenuItem } from "@/lib/temporary-menu-catalog";
+import { connectBlePrinter, disconnectBlePrinter, getBluetoothPrinterConfiguration, getBleErrorMessage, getBlePrinterStatus, getDefaultBluetoothProfile, saveBluetoothPrinterConfiguration, subscribeBlePrinterStatus, supportsWebBluetooth, type BluetoothPrinterConfiguration, type BlePrinterStatus } from "@/lib/ble-thermal-printer";
 import { CustomerReceiptPrintButton, PostPaymentPrintJob, type PaymentPrintJob, type PaymentPrintSelection } from "@/components/pos-order-payment-print";
 
 type OrderKind = "local" | "pickup" | "delivery";
@@ -135,7 +136,13 @@ export type PosPendingPayment = {
   id: string;
   code: string;
   kind: OrderKind;
+  service_mode?: "local" | "pickup" | "takeaway" | "delivery";
+  dispatch_status?: "pending" | "delivered";
+  source_channel?: string;
+  collection_party?: string;
+  payment_method?: string;
   ordered_at: string;
+  can_change_table?: boolean;
   customer_name: string | null;
   table_id: string | null;
   table_name: string | null;
@@ -288,6 +295,11 @@ export type PosEditablePendingOrder = {
   customerPhone: string;
   notes: string;
   discountCop: number;
+  deliveryCop: number;
+  totalCop: number;
+  paymentMethod: string;
+  isPaid: boolean;
+  preparedLineKeys: string[];
   saleDate: string;
 };
 
@@ -544,14 +556,23 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
   const [selected, setSelected] = useState<PosPendingPayment | null>(null);
   const [method, setMethod] = useState<"cash" | "transfer" | "mixed">("cash");
   const [state, setState] = useState<FormActionState>(initialState);
+  const [cashDecisionOpen, setCashDecisionOpen] = useState(false);
+  const [openCashSessionModalOpen, setOpenCashSessionModalOpen] = useState(false);
+  const [openCashSessionState, setOpenCashSessionState] = useState<FormActionState>(initialState);
+  const [deferredCashMessage, setDeferredCashMessage] = useState("");
   const [tableState, setTableState] = useState<FormActionState>(initialState);
+  const [cashierControlState, setCashierControlState] = useState<FormActionState>(initialState);
+  const [updatingDispatchOrderId, setUpdatingDispatchOrderId] = useState<string | null>(null);
+  const [updatingModeOrderId, setUpdatingModeOrderId] = useState<string | null>(null);
   const [cashReceived, setCashReceived] = useState("");
   const [cashSelectedOption, setCashSelectedOption] = useState<string | null>(null);
   const [mixedCash, setMixedCash] = useState("");
   const [mixedTransfer, setMixedTransfer] = useState("");
   const [mixedCashReceived, setMixedCashReceived] = useState("");
   const [isPending, startTransition] = useTransition();
+  const [isOpeningCashSession, startOpenCashSessionTransition] = useTransition();
   const [isTablePending, startTableTransition] = useTransition();
+  const [isCashierControlPending, startCashierControlTransition] = useTransition();
   const pendingTotal = useMemo(() => pendingPayments.reduce((total, order) => total + order.total_cop, 0), [pendingPayments]);
   const paidTodayTotal = useMemo(() => paidTodayPayments.reduce((total, order) => total + order.total_cop, 0), [paidTodayPayments]);
   const router = useRouter();
@@ -571,6 +592,7 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
     const timeout = window.setTimeout(() => {
       setSelected(null);
       setIsOpen(false);
+      setCashDecisionOpen(false);
       router.refresh();
     }, 0);
     return () => window.clearTimeout(timeout);
@@ -584,6 +606,7 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
 
   function selectPayment(order: PosPendingPayment) {
     setSelected(order);
+    setDeferredCashMessage("");
     setMethod("cash");
     setCashReceived("");
     setCashSelectedOption(null);
@@ -599,6 +622,23 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
     formData.set("table_id", nextTableId);
     setTableState(initialState);
     startTableTransition(async () => setTableState(await updatePendingPosOrderTable(initialState, formData)));
+  }
+
+  function updateCashierControls(order: PosPendingPayment, values: { serviceMode?: PosPendingPayment["service_mode"]; dispatchStatus?: PosPendingPayment["dispatch_status"] }) {
+    const formData = new FormData();
+    formData.set("order_id", order.id);
+    if (values.serviceMode) formData.set("service_mode", values.serviceMode);
+    if (values.dispatchStatus) formData.set("dispatch_status", values.dispatchStatus);
+    setCashierControlState(initialState);
+    setUpdatingModeOrderId(values.serviceMode ? order.id : null);
+    setUpdatingDispatchOrderId(values.dispatchStatus ? order.id : null);
+    startCashierControlTransition(async () => {
+      const result = await updatePosOrderCashierControls(initialState, formData);
+      setCashierControlState(result);
+      setUpdatingModeOrderId(null);
+      setUpdatingDispatchOrderId(null);
+      if (result.status === "success") router.refresh();
+    });
   }
 
   function toggleOrderItems(orderId: string) {
@@ -620,12 +660,23 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
     return <div className="pos-payment-order-detail">{order.items.length === 0 ? <span>Sin detalle disponible</span> : order.items.map((item, index) => <span key={`${order.id}-${index}`}><b>{item.quantity}×</b><span>{item.name}</span><small>{formatCop(item.unit_price_cop)} c/u</small><em>{formatCop(item.line_subtotal_cop)}</em></span>)}</div>;
   }
 
-  function orderParty(order: PosPendingPayment, canChangeTable = false) {
+  function orderParty(order: PosPendingPayment, options: { canChangeTable?: boolean; canChangeMode?: boolean } = {}) {
     const tableLabel = order.table_name ?? "Sin mesa";
+    const mode = order.service_mode ?? (order.kind === "local" ? "local" : order.kind === "delivery" ? "delivery" : "pickup");
     return <div className="pos-pending-payment-party">
-      {canChangeTable && order.kind === "local"
+      {options.canChangeMode
+        ? <>
+            <select aria-label={`Modalidad de ${order.code}`} className="pos-payment-service-mode" disabled={isCashierControlPending && updatingModeOrderId === order.id} onChange={(event) => updateCashierControls(order, { serviceMode: event.target.value as PosPendingPayment["service_mode"] })} value={mode}>
+              <option value="local">Local</option>
+              <option value="pickup">Recoger</option>
+              <option value="takeaway">Llevar</option>
+              <option value="delivery">Domicilio</option>
+            </select>
+            {mode === "local" && options.canChangeTable ? <label className="pos-pending-payment-table"><span>Mesa:</span><select aria-label={`Mesa de ${order.code}`} disabled={isTablePending} onChange={(event) => changeTable(order, event.target.value)} value={order.table_id ?? ""}><option value="">S/M</option>{orderTables.map((table, index) => <option key={table.id} value={table.id}>{index + 1}</option>)}</select></label> : null}
+          </>
+        : mode === "local" && options.canChangeTable
         ? <label className="pos-pending-payment-table"><span>Mesa:</span><select aria-label={`Mesa de ${order.code}`} disabled={isTablePending} onChange={(event) => changeTable(order, event.target.value)} value={order.table_id ?? ""}><option value="">S/M</option>{orderTables.map((table, index) => <option key={table.id} value={table.id}>{index + 1}</option>)}</select></label>
-        : <strong>{tableLabel}</strong>}
+        : <strong>{mode === "local" ? tableLabel : mode === "delivery" ? "Domicilio" : mode === "takeaway" ? "Llevar" : "Recoger"}</strong>}
       <small>{order.customer_name ?? "Sin cliente"}</small>
     </div>;
   }
@@ -643,7 +694,38 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
       formData.set("mixed_transfer_cop", mixedTransfer);
       formData.set("mixed_cash_received_cop", mixedCashReceived);
     }
-    startTransition(async () => setState(await updatePosOrderPaymentMethod(initialState, formData)));
+    startTransition(async () => {
+      const result = await updatePosOrderPaymentMethod(initialState, formData);
+      if (result.status === "error" && (result.requiresCashSession || /abre caja antes de registrar pagos en efectivo/i.test(result.message))) {
+        setState(initialState);
+        setCashDecisionOpen(true);
+        return;
+      }
+      setState(result);
+    });
+  }
+
+  function submitOpenCashSession(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    startOpenCashSessionTransition(async () => {
+      const result = await openCashSessionAction(initialState, formData);
+      setOpenCashSessionState(result);
+      if (result.status === "success") {
+        setOpenCashSessionModalOpen(false);
+        setCashDecisionOpen(false);
+        setState(initialState);
+        router.refresh();
+      }
+    });
+  }
+
+  function deferPendingCashPayment() {
+    if (!selected) return;
+    setDeferredCashMessage(`${selected.code} continúa pendiente de cobro. No se registró efectivo ni movimiento de caja.`);
+    setSelected(null);
+    setCashDecisionOpen(false);
+    setState(initialState);
   }
 
   return (
@@ -655,15 +737,17 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
       {isOpen ? (
         <section className="pos-pending-payments-panel" aria-label="Cobros del día">
           <header><strong>Cobros del día</strong><button aria-label="Cerrar cobros del día" className="icon-button" onClick={() => setIsOpen(false)} type="button"><X size={15} /></button></header>
+          {deferredCashMessage ? <p className="form-status success" role="status">{deferredCashMessage}</p> : null}
           <section className="pos-payment-order-section" aria-labelledby="pending-payments-title">
             <button aria-expanded={isPendingSectionOpen} className="pos-payment-order-section-title" onClick={() => setIsPendingSectionOpen((open) => !open)} type="button"><span className="pos-payment-order-section-label"><ChevronRight size={15} /><strong id="pending-payments-title">Pendientes</strong></span><span className="pos-payment-order-section-count">{pendingPayments.length} {pendingPayments.length === 1 ? "pedido" : "pedidos"}</span><b className="pos-payment-order-section-total">{formatCop(pendingTotal)}</b></button>
             {isPendingSectionOpen && (pendingPayments.length === 0 ? <p className="empty-state">No hay cobros pendientes.</p> : (
               <div className="pos-pending-payments-list">
+                <div className="pos-payment-table-head" aria-hidden="true"><span className="order">Pedido</span><span className="party">Modalidad / mesa</span><span className="total">Total</span><span className="actions">Acc.</span></div>
                 {pendingPayments.map((order) => (
-                  <article className={expandedOrderIds.has(order.id) ? "expanded" : ""} key={order.id}>
+                  <article className={expandedOrderIds.has(order.id) ? "pending expanded" : "pending"} key={order.id}>
                     {orderItemsToggle(order)}
                     <div className="pos-payment-order-code"><strong>{order.code}</strong><small>{orderTime(order.ordered_at)}</small></div>
-                    {orderParty(order, true)}
+                    {orderParty(order, { canChangeTable: true })}
                     <b>{formatCop(order.total_cop)}</b>
                     <span className="pos-pending-payment-actions">
                       <Link aria-label={`Editar ${order.code}`} className="icon-button" href={`/panel/pedidos/nuevo?edit=${encodeURIComponent(order.id)}`} title="Editar pedido pendiente"><Pencil size={15} /></Link>
@@ -680,19 +764,24 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
             <button aria-expanded={isPaidSectionOpen} className="pos-payment-order-section-title paid" onClick={() => setIsPaidSectionOpen((open) => !open)} type="button"><span className="pos-payment-order-section-label"><ChevronRight size={15} /><strong id="paid-payments-title">Cobrados hoy</strong></span><span className="pos-payment-order-section-count">{paidTodayPayments.length} {paidTodayPayments.length === 1 ? "pedido" : "pedidos"}</span><b className="pos-payment-order-section-total">{formatCop(paidTodayTotal)}</b></button>
             {isPaidSectionOpen && (paidTodayPayments.length === 0 ? <p className="empty-state">No hay cobros registrados hoy.</p> : (
               <div className="pos-pending-payments-list paid">
+                <div className="pos-payment-table-head" aria-hidden="true"><span className="order">Pedido</span><span className="party">Modalidad / mesa</span><span className="total">Total</span><span className="actions">P/E</span></div>
                 {paidTodayPayments.map((order) => (
-                  <article className={expandedOrderIds.has(order.id) ? "expanded" : ""} key={order.id}>
+                  <article className={`${order.dispatch_status === "delivered" ? "dispatch-delivered" : "dispatch-pending"}${expandedOrderIds.has(order.id) ? " expanded" : ""}`} key={order.id}>
                     {orderItemsToggle(order)}
                     <div className="pos-payment-order-code"><strong>{order.code}</strong><small>{orderTime(order.ordered_at)}</small></div>
-                    {orderParty(order)}
+                    {orderParty(order, { canChangeMode: true, canChangeTable: true })}
                     <b>{formatCop(order.total_cop)}</b>
-                    <span className="pos-payment-order-actions"><CustomerReceiptPrintButton label="" orderCode={order.code} orderId={order.id} /></span>
+                    <span className="pos-payment-order-actions">
+                      <button aria-label={`Marcar ${order.code} como ${order.dispatch_status === "delivered" ? "pendiente" : "entregado"}`} aria-pressed={order.dispatch_status === "delivered"} className={`pos-dispatch-button ${order.dispatch_status === "delivered" ? "delivered" : "pending"}`} disabled={isCashierControlPending && updatingDispatchOrderId === order.id} onClick={() => updateCashierControls(order, { dispatchStatus: order.dispatch_status === "delivered" ? "pending" : "delivered" })} title={order.dispatch_status === "delivered" ? "Entregado. Pulsa para marcar pendiente" : "Pendiente de entrega. Pulsa cuando se entregue"} type="button">{isCashierControlPending && updatingDispatchOrderId === order.id ? "…" : order.dispatch_status === "delivered" ? "E" : "P"}</button>
+                      <CustomerReceiptPrintButton label="" orderCode={order.code} orderId={order.id} />
+                    </span>
                     {orderItemsDetail(order)}
                   </article>
                 ))}
               </div>
             ))}
           </section>
+          {cashierControlState.status === "error" ? <p className="form-status error" role="alert">{cashierControlState.message}</p> : null}
         </section>
       ) : null}
       {selected ? (
@@ -728,6 +817,42 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
               {state.status === "error" ? <p className="form-status error">{state.message}</p> : null}
             </div>
             <footer className="modal-footer"><button className="ghost-button" onClick={() => setSelected(null)} type="button">Cancelar</button><button className="positive-button" disabled={isPending || (method === "cash" && cashReceivedValue < selectedTotal) || (method === "mixed" && (Math.round(mixedCashValue + mixedTransferValue) !== Math.round(selectedTotal) || mixedCashReceivedValue < mixedCashValue))} onClick={submitPayment} type="button">{isPending ? "Cobrando..." : "Confirmar cobro"}</button></footer>
+          </section>
+        </div>
+      ) : null}
+      {cashDecisionOpen ? (
+        <div className="modal-backdrop nested-modal-backdrop" role="presentation">
+          <section aria-label="Caja requerida para efectivo" aria-modal="true" className="modal-panel compact-modal" role="dialog">
+            <header className="modal-header">
+              <div><strong>No hay caja abierta</strong><span>El efectivo solo se registra en una caja abierta.</span></div>
+              <button className="icon-button" onClick={() => setCashDecisionOpen(false)} title="Cerrar" type="button"><X size={18} /></button>
+            </header>
+            <div className="compact-card">
+              <p className="form-help">Puedes abrirla ahora o dejar el pedido pendiente para cobrarlo después. «Abrir caja más tarde» no registra el pago ni mueve dinero en caja.</p>
+              <div className="form-actions modal-form-actions">
+                <button className="ghost-button" onClick={() => setCashDecisionOpen(false)} type="button">Regresar</button>
+                <button className="secondary-button" onClick={deferPendingCashPayment} type="button">Abrir caja más tarde</button>
+                <button className="primary-button" onClick={() => { setCashDecisionOpen(false); setOpenCashSessionModalOpen(true); }} type="button">Abrir caja</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      ) : null}
+      {openCashSessionModalOpen ? (
+        <div className="modal-backdrop nested-modal-backdrop" role="presentation">
+          <section aria-label="Abrir caja" aria-modal="true" className="modal-panel compact-modal" role="dialog">
+            <header className="modal-header">
+              <div><strong>Abrir caja</strong><span>Registra la base inicial antes de recibir efectivo.</span></div>
+              <button className="icon-button" onClick={() => setOpenCashSessionModalOpen(false)} title="Cerrar" type="button"><X size={18} /></button>
+            </header>
+            <form className="compact-card" onSubmit={submitOpenCashSession}>
+              <label className="field"><span>Base inicial</span><input autoFocus inputMode="decimal" min="0" name="opening_cash_cop" placeholder="$ 0" required type="number" /></label>
+              {openCashSessionState.status !== "idle" ? <p className={`form-status ${openCashSessionState.status}`} role={openCashSessionState.status === "error" ? "alert" : undefined}>{openCashSessionState.message}</p> : null}
+              <div className="form-actions modal-form-actions">
+                <button className="ghost-button" onClick={() => setOpenCashSessionModalOpen(false)} type="button">Cancelar</button>
+                <button className="primary-button" disabled={isOpeningCashSession} type="submit">{isOpeningCashSession ? "Abriendo..." : "Abrir caja"}</button>
+              </div>
+            </form>
           </section>
         </div>
       ) : null}
@@ -789,6 +914,11 @@ export function PosOrderWorkspace({
   const [temporarySelectionMode, setTemporarySelectionMode] = useState<"drink" | "fries">("drink");
   const [temporaryBeverageId, setTemporaryBeverageId] = useState("");
   const [cart, setCart] = useState<CartLine[]>(editingOrder?.cart ?? []);
+  const [paidEditConfirmationOpen, setPaidEditConfirmationOpen] = useState(false);
+  const [paidEditAdjustmentMethod, setPaidEditAdjustmentMethod] = useState<"cash" | "transfer">("transfer");
+  const [paidEditCashReceived, setPaidEditCashReceived] = useState("");
+  const [reintegratePreparedIngredients, setReintegratePreparedIngredients] = useState(false);
+  const editSubmissionConfirmedRef = useRef(false);
   const [orderKind, setOrderKind] = useState<OrderKind>(editingOrder?.kind ?? "local");
   const [pickupMode, setPickupMode] = useState<PickupMode>(editingOrder?.pickupMode ?? "pickup");
   const [tableId, setTableId] = useState(editingOrder?.tableId ?? "");
@@ -799,8 +929,9 @@ export function PosOrderWorkspace({
   const [platformLineUnitPriceOverrides, setPlatformLineUnitPriceOverrides] = useState<Record<PlatformPriceOverrideKey, Record<string, number>>>({ rappi: {}, didi_standard: {}, didi_tu_negocio: {}, didi_messenger: {} });
   const [saleDate, setSaleDate] = useState(editingOrder?.saleDate ?? todayBogota);
   const [saleDateReady, setSaleDateReady] = useState(!canEditSaleDate);
-  const [allowPendingStock, setAllowPendingStock] = useState(false);
-  const [delivery, setDelivery] = useState("");
+  const [allowPendingStockPreference, setAllowPendingStockPreference] = useState<{ userId: string; enabled: boolean }>({ userId: "", enabled: false });
+  const allowPendingStock = allowPendingStockPreference.userId === userId && allowPendingStockPreference.enabled;
+  const [delivery, setDelivery] = useState(editingOrder?.deliveryCop ? String(editingOrder.deliveryCop) : "");
   const [customerName, setCustomerName] = useState(editingOrder?.customerName ?? "");
   const [customerPhone, setCustomerPhone] = useState(editingOrder?.customerPhone ?? "");
   const [notes, setNotes] = useState(editingOrder?.notes ?? "");
@@ -830,6 +961,9 @@ export function PosOrderWorkspace({
   const [paymentConfirmModalOpen, setPaymentConfirmModalOpen] = useState(false);
   const [paymentConfirmed, setPaymentConfirmed] = useState(false);
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
+  const [mixedCashAmount, setMixedCashAmount] = useState("");
+  const [mixedTransferAmount, setMixedTransferAmount] = useState("");
+  const [mixedCashReceived, setMixedCashReceived] = useState("");
   const [printJob, setPrintJob] = useState<PaymentPrintJob | null>(null);
   const [printNotice, setPrintNotice] = useState("");
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
@@ -888,6 +1022,20 @@ export function PosOrderWorkspace({
   const activeCardScale = tab === "pizzas" ? pizzaCardScale : productCardScale;
   const saleDateStorageKey = `modo-pos-sale-date:${userId}`;
   const directSaleQuickActionsKey = `modo-pos-direct-sale-actions:${userId}`;
+  const allowPendingStockStorageKey = `modo-pos-allow-pending-stock:${userId}`;
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      let enabled = false;
+      try {
+        enabled = window.localStorage.getItem(allowPendingStockStorageKey) === "true";
+      } catch {
+        // Keep the safe default when browser storage is unavailable.
+      }
+      setAllowPendingStockPreference({ userId, enabled });
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [allowPendingStockStorageKey, userId]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -1028,7 +1176,6 @@ export function PosOrderWorkspace({
       setOrderChannel("direct");
       setDidiService("didi_standard");
       setDidiCollectionParty("platform");
-      setAllowPendingStock(false);
       setPlatformLineUnitPriceOverrides({ rappi: {}, didi_standard: {}, didi_tu_negocio: {}, didi_messenger: {} });
       setDiscount(null);
       setDiscountInput("");
@@ -1056,10 +1203,12 @@ export function PosOrderWorkspace({
     const timeout = window.setTimeout(() => {
       setOpenCashSessionModalOpen(false);
       setCashSessionDecisionOpen(false);
-      setCashModalOpen(true);
+      if (editingOrder?.isPaid) setPaidEditConfirmationOpen(true);
+      else if (paymentMethod === "mixed") setPaymentConfirmModalOpen(true);
+      else setCashModalOpen(true);
     }, 0);
     return () => window.clearTimeout(timeout);
-  }, [openCashSessionState.status]);
+  }, [editingOrder?.isPaid, openCashSessionState.status, paymentMethod]);
 
   useEffect(() => {
     if (state.status !== "error") return;
@@ -1268,6 +1417,25 @@ export function PosOrderWorkspace({
   const rawDiscountCop = discount?.type === "percentage" ? Math.round(subtotal * discount.value / 100) : discount?.amount_cop ?? 0;
   const discountCop = discount ? Math.min(rawDiscountCop, Math.max(0, subtotal - 1)) : 0;
   const total = Math.max(0, subtotal - discountCop + deliveryValue);
+  const paidEditDelta = editingOrder?.isPaid ? Math.round(total - editingOrder.totalCop) : 0;
+  const changedPreparedLine = Boolean(editingOrder?.preparedLineKeys.some((key) => {
+    const before = editingOrder.cart.find((line) => line.key === key);
+    const after = cart.find((line) => line.key === key);
+    const signature = (line: CartLine | undefined) => line ? JSON.stringify({
+      kind: line.kind,
+      id: line.id,
+      secondary_id: line.secondary_id,
+      quantity: line.quantity,
+      unit_price_cop: line.unit_price_cop,
+      notes: line.notes,
+      additions: line.additions,
+      removed_components: line.removed_components,
+      removed_ingredient_keys: line.removed_ingredient_keys,
+      base_override: line.base_override,
+      temporary_menu: line.temporary_menu
+    }) : null;
+    return signature(before) !== signature(after);
+  }));
   const platformPayment = orderChannel === "rappi" || (orderChannel === "didi" && didiCollectionParty === "platform") ? orderChannel : null;
   const didiMessengerCollection = orderChannel === "didi" && didiCollectionParty === "business";
   const usesQuotedPricing = Boolean(platformPayment) || didiMessengerCollection;
@@ -1336,6 +1504,13 @@ export function PosOrderWorkspace({
     : 0;
   const didiTuNegocioNetAfterBillingCop = Math.max(0, didiMessengerCollectedCop - didiTuNegocioBillingChargeCop);
   const registrationTotalCop = usesQuotedPricing ? platformNetExpectedCop : total;
+  const mixedCashValue = Number(mixedCashAmount || 0);
+  const mixedTransferValue = Number(mixedTransferAmount || 0);
+  const mixedCashReceivedValue = Number(mixedCashReceived || 0);
+  const mixedPaymentTotal = mixedCashValue + mixedTransferValue;
+  const mixedPaymentValid = mixedCashValue > 0 && mixedTransferValue > 0
+    && Math.round(mixedPaymentTotal) === Math.round(registrationTotalCop)
+    && mixedCashReceivedValue >= mixedCashValue;
   const cashPaymentTotal = didiMessengerCollection ? didiMessengerCollectedCop : total;
   const hasInvalidPlatformPricing = Boolean(usesQuotedPricing && platformLineDrafts.some((line) => !Number.isFinite(line.final_unit_cop) || line.final_unit_cop < 0 || line.final_cop > line.original_cop));
   const platformLinePricingPayload = platformLineDrafts.map((line) => ({
@@ -2069,6 +2244,17 @@ export function PosOrderWorkspace({
   function handleOrderSubmit(event: FormEvent<HTMLFormElement>) {
     if (cashSubmitLockRef.current) return;
     if (cart.length === 0 || hasInvalidSaleProductPrice || hasInvalidDirectSale || hasInvalidPlatformPricing || directSalesOnPlatform) return;
+    if (editingOrder && editSubmissionConfirmedRef.current) {
+        editSubmissionConfirmedRef.current = false;
+        return;
+    }
+    if (editingOrder?.isPaid || (editingOrder && changedPreparedLine)) {
+      event.preventDefault();
+      setPaidEditCashReceived(paidEditDelta > 0 ? String(paidEditDelta) : "");
+      setReintegratePreparedIngredients(false);
+      setPaidEditConfirmationOpen(true);
+      return;
+    }
     event.preventDefault();
     setPrintNotice("");
     if (paymentMethod === "cash") {
@@ -2083,6 +2269,16 @@ export function PosOrderWorkspace({
     if (paymentConfirmed) return;
     setPaymentSubmitting(false);
     setPaymentConfirmModalOpen(true);
+  }
+
+  function confirmOrderEdit() {
+    if (!editingOrder || cashSubmitLockRef.current) return;
+    if (editingOrder.isPaid && paidEditDelta > 0 && paidEditAdjustmentMethod === "cash" && Number(paidEditCashReceived) < paidEditDelta) return;
+    if (editingOrder.isPaid && paidEditDelta > 0 && !["cash", "transfer"].includes(paidEditAdjustmentMethod)) return;
+    cashSubmitLockRef.current = true;
+    editSubmissionConfirmedRef.current = true;
+    flushSync(() => setPaidEditConfirmationOpen(false));
+    formRef.current?.requestSubmit();
   }
 
   function confirmNonCashPayment() {
@@ -2142,6 +2338,9 @@ export function PosOrderWorkspace({
 
   function closePaymentConfirmModal() {
     setPaymentConfirmModalOpen(false);
+    setMixedCashAmount("");
+    setMixedTransferAmount("");
+    setMixedCashReceived("");
     setPaymentConfirmed(false);
     setPaymentSubmitting(false);
     submittedPaymentMethodRef.current = null;
@@ -2164,7 +2363,11 @@ export function PosOrderWorkspace({
     <>
       <form action={action} className="pos-layout pos-create-order-layout" onSubmit={handleOrderSubmit} ref={formRef}>
         {editingOrder ? <input name="replace_pending_order_id" type="hidden" value={editingOrder.id} /> : null}
-        {editingOrder ? <p className="pos-editing-order-notice">Editando {editingOrder.code}. Al guardar, se reemplazará el pedido pendiente y se recalculará su consumo de inventario.</p> : null}
+        <input name="paid_order_edit" type="hidden" value={editingOrder?.isPaid ? "true" : "false"} />
+        <input name="paid_edit_adjustment_method" type="hidden" value={paidEditDelta > 0 ? paidEditAdjustmentMethod : paidEditDelta < 0 ? "refund_cash" : ""} />
+        <input name="paid_edit_cash_received_cop" type="hidden" value={paidEditDelta > 0 && paidEditAdjustmentMethod === "cash" ? paidEditCashReceived : "0"} />
+        <input name="reintegrate_prepared_ingredients" type="hidden" value={reintegratePreparedIngredients ? "true" : "false"} />
+        {editingOrder ? <p className="pos-editing-order-notice">Editando {editingOrder.code}{editingOrder.isPaid ? " · cobrado, pendiente de entrega" : " · pendiente de cobro"}.</p> : null}
         <input name="items" type="hidden" value={JSON.stringify(payload)} />
         <input name="packaging_adjustments" type="hidden" value={JSON.stringify(packagingEntries.map((entry) => ({ inventory_item_id: entry.inventory_item_id, quantity_base: entry.quantity_base })))} />
         <input name="kind" type="hidden" value={orderKind} />
@@ -2183,6 +2386,9 @@ export function PosOrderWorkspace({
         <input name="delivery_cop" type="hidden" value={deliveryValue} />
         <input name="cash_received_cop" type="hidden" value={paymentMethod === "cash" ? cashReceivedValue : 0} />
         <input name="cash_change_cop" type="hidden" value={paymentMethod === "cash" ? cashChange : 0} />
+        <input name="mixed_cash_cop" type="hidden" value={paymentMethod === "mixed" ? mixedCashAmount : 0} />
+        <input name="mixed_transfer_cop" type="hidden" value={paymentMethod === "mixed" ? mixedTransferAmount : 0} />
+        <input name="mixed_cash_received_cop" type="hidden" value={paymentMethod === "mixed" ? mixedCashReceived : 0} />
         <input name="platform_line_pricing" type="hidden" value={platformPayment ? JSON.stringify(platformLinePricingPayload) : ""} />
         <input name="notes" type="hidden" value={notes} />
 
@@ -2603,7 +2809,21 @@ export function PosOrderWorkspace({
           </button>
           {canRecordPendingStock ? (
             <label className="pos-pending-stock-toggle">
-              <input checked={allowPendingStock} name="allow_pending_stock" onChange={(event) => setAllowPendingStock(event.target.checked)} type="checkbox" value="true" />
+              <input
+                checked={allowPendingStock}
+                name="allow_pending_stock"
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  setAllowPendingStockPreference({ userId, enabled });
+                  try {
+                    window.localStorage.setItem(allowPendingStockStorageKey, String(enabled));
+                  } catch {
+                    // Keep the preference for the current screen when storage is unavailable.
+                  }
+                }}
+                type="checkbox"
+                value="true"
+              />
               <span>Registrar faltantes pendientes de regularización</span>
             </label>
           ) : null}
@@ -3027,10 +3247,10 @@ export function PosOrderWorkspace({
               <button className="icon-button" onClick={() => setCashSessionDecisionOpen(false)} title="Cerrar" type="button"><X size={18} /></button>
             </header>
             <div className="compact-card">
-              <p className="form-help">Puedes abrirla ahora o confirmar el pedido como pendiente para cobrarlo después. La segunda opción no crea pagos ni movimientos de caja.</p>
+              <p className="form-help">{editingOrder?.isPaid ? "Para guardar este ajuste financiero, abre caja ahora y confirma el cobro o la devolución." : "Puedes abrirla ahora o confirmar el pedido como pendiente para cobrarlo después. La segunda opción no crea pagos ni movimientos de caja."}</p>
               <div className="form-actions modal-form-actions">
                 <button className="ghost-button" onClick={() => setCashSessionDecisionOpen(false)} type="button">Regresar</button>
-                <button className="secondary-button" onClick={deferCashCollection} type="button">Abrir caja más tarde</button>
+                {!editingOrder?.isPaid ? <button className="secondary-button" onClick={deferCashCollection} type="button">Abrir caja más tarde</button> : null}
                 <button className="primary-button" onClick={() => { setCashSessionDecisionOpen(false); setOpenCashSessionModalOpen(true); }} type="button">Abrir caja</button>
               </div>
             </div>
@@ -3215,13 +3435,66 @@ export function PosOrderWorkspace({
             <div className="payment-confirmation-body">
               <div className="cash-total-display"><span>{platformPayment ? "Total esperado" : didiMessengerCollection ? "Cobro recibido" : "Total a registrar"}</span><strong>{formatCop(registrationTotalCop)}</strong></div>
               <div className="payment-confirmation-method"><span>{isPendingPayment ? "Estado de cobro" : "Método de pago"}</span><strong>{paymentLabel(paymentMethod)}</strong></div>
+              {!isPendingPayment && paymentMethod === "mixed" ? <section className="mixed-payment-entry" aria-label="Desglose del pago mixto">
+                <label className="field"><span>Efectivo aplicado</span><input autoComplete="off" inputMode="numeric" min="1" onChange={(event) => {
+                  const nextCash = event.target.value.replace(/\D/g, "");
+                  setMixedCashAmount(nextCash);
+                  setMixedCashReceived((current) => !current || current === mixedCashAmount ? nextCash : current);
+                }} placeholder="Ej. 151600" type="number" value={mixedCashAmount} /></label>
+                <label className="field"><span>Transferencia</span><input autoComplete="off" inputMode="numeric" min="1" onChange={(event) => setMixedTransferAmount(event.target.value.replace(/\D/g, ""))} placeholder="Ej. 60000" type="number" value={mixedTransferAmount} /></label>
+                <label className="field"><span>Efectivo recibido</span><input autoComplete="off" inputMode="numeric" min="1" onChange={(event) => setMixedCashReceived(event.target.value.replace(/\D/g, ""))} placeholder="Igual a efectivo" type="number" value={mixedCashReceived} /></label>
+                <div className="mixed-payment-summary"><span><small>Desglose / total</small><strong>{formatCop(mixedPaymentTotal)} / {formatCop(registrationTotalCop)}</strong></span><span><small>Cambio</small><strong>{formatCop(Math.max(0, mixedCashReceivedValue - mixedCashValue))}</strong></span></div>
+                {(mixedCashValue > 0 || mixedTransferValue > 0) && !mixedPaymentValid ? <p className="form-status error">El desglose debe sumar el total y el efectivo recibido debe cubrir su parte en efectivo.</p> : null}
+              </section> : null}
             </div>
             <footer className="form-actions modal-form-actions cash-payment-footer">
               <div className="cash-payment-footer-left">
                 <PaymentPrintSelector onChange={setPrintSelection} value={printSelection} />
                 <button className="ghost-button" onClick={closePaymentConfirmModal} type="button">Cancelar</button>
               </div>
-              <button className="positive-button" disabled={paymentSubmitting} onClick={confirmNonCashPayment} type="button">{paymentSubmitting ? "Registrando..." : isPendingPayment ? "Registrar pedido pendiente" : "Registrar pago"}</button>
+              <button className="positive-button" disabled={paymentSubmitting || (paymentMethod === "mixed" && !isPendingPayment && !mixedPaymentValid)} onClick={confirmNonCashPayment} type="button">{paymentSubmitting ? "Registrando..." : isPendingPayment ? "Registrar pedido pendiente" : "Registrar pago"}</button>
+            </footer>
+          </section>
+        </div>
+      ) : null}
+
+      {paidEditConfirmationOpen && editingOrder ? (
+        <div className="modal-backdrop" role="presentation">
+          <section aria-label={`Confirmar cambios del pedido ${editingOrder.code}`} aria-modal="true" className="modal-panel cash-payment-modal payment-confirmation-modal" role="dialog">
+            <header className="modal-header">
+              <div><strong>Confirmar cambios · {editingOrder.code}</strong><span>{editingOrder.isPaid ? "El pedido está cobrado y sigue pendiente de entrega (P)." : "Revisa la reposición de inventario antes de guardar."}</span></div>
+              <button className="icon-button" onClick={() => setPaidEditConfirmationOpen(false)} title="Cerrar" type="button"><X size={18} /></button>
+            </header>
+            <div className="payment-confirmation-body">
+              {editingOrder.isPaid ? <>
+                <div className="cash-total-display"><span>Total anterior</span><strong>{formatCop(editingOrder.totalCop)}</strong></div>
+                <div className="cash-total-display"><span>Nuevo total</span><strong>{formatCop(total)}</strong></div>
+              </> : null}
+              {editingOrder.isPaid && paidEditDelta > 0 ? (
+                <>
+                  <div className="payment-confirmation-method"><span>Valor adicional por cobrar</span><strong>{formatCop(paidEditDelta)}</strong></div>
+                  <fieldset className="pending-payment-method-picker">
+                    <legend>Método para la diferencia</legend>
+                    <button aria-pressed={paidEditAdjustmentMethod === "cash"} className={paidEditAdjustmentMethod === "cash" ? "active" : ""} onClick={() => { setPaidEditAdjustmentMethod("cash"); setPaidEditCashReceived(String(paidEditDelta)); }} type="button">Efectivo</button>
+                    <button aria-pressed={paidEditAdjustmentMethod === "transfer"} className={paidEditAdjustmentMethod === "transfer" ? "active" : ""} onClick={() => setPaidEditAdjustmentMethod("transfer")} type="button">Transferencia</button>
+                  </fieldset>
+                  {paidEditAdjustmentMethod === "cash" ? <label className="field"><span>Efectivo recibido</span><input inputMode="numeric" min={paidEditDelta} onChange={(event) => setPaidEditCashReceived(event.target.value.replace(/\D/g, ""))} type="number" value={paidEditCashReceived} /></label> : null}
+                </>
+              ) : editingOrder.isPaid && paidEditDelta < 0 ? (
+                <div className="payment-confirmation-method"><span>Devolver en efectivo desde caja</span><strong>{formatCop(Math.abs(paidEditDelta))}</strong></div>
+              ) : editingOrder.isPaid ? <div className="payment-confirmation-method"><span>Diferencia</span><strong>Sin ajuste de dinero</strong></div> : null}
+              {changedPreparedLine ? (
+                <fieldset className="prepared-order-restock-choice">
+                  <legend>Se modificó un producto cuya preparación inició</legend>
+                  <label><input checked={!reintegratePreparedIngredients} onChange={() => setReintegratePreparedIngredients(false)} type="radio" /> No reponer inventario <small>(opción predeterminada)</small></label>
+                  <label><input checked={reintegratePreparedIngredients} onChange={() => setReintegratePreparedIngredients(true)} type="radio" /> Reponer ingredientes <small>solo si son físicamente recuperables</small></label>
+                </fieldset>
+              ) : null}
+              {state.status === "error" ? <p className="form-status error" role="alert">{state.message}</p> : null}
+            </div>
+            <footer className="form-actions modal-form-actions cash-payment-footer">
+              <button className="ghost-button" onClick={() => setPaidEditConfirmationOpen(false)} type="button">Cancelar</button>
+              <button className="positive-button" disabled={editingOrder.isPaid && paidEditDelta > 0 && paidEditAdjustmentMethod === "cash" && Number(paidEditCashReceived) < paidEditDelta} onClick={confirmOrderEdit} type="button">Guardar cambios</button>
             </footer>
           </section>
         </div>
@@ -3619,6 +3892,58 @@ function PizzaBaseSelectorModal({
   );
 }
 
+function PosBluetoothPrinterPreference() {
+  const [configuration, setConfiguration] = useState<BluetoothPrinterConfiguration>(() => getBluetoothPrinterConfiguration());
+  const [status, setStatus] = useState<BlePrinterStatus>(() => getBlePrinterStatus());
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => subscribeBlePrinterStatus(setStatus), []);
+
+  const selectPrinter = (printerId: string) => {
+    try {
+      const next = saveBluetoothPrinterConfiguration({ ...configuration, defaultPrinterId: printerId || null });
+      setConfiguration(next);
+    } catch {
+      setMessage("No se pudo guardar la impresora en este navegador.");
+    }
+  };
+
+  const findAndConnect = async () => {
+    if (!supportsWebBluetooth()) {
+      setMessage("Este navegador no permite buscar impresoras Bluetooth. Usa Chrome en Android o la impresión original.");
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      const printerStatus = await connectBlePrinter(getDefaultBluetoothProfile(configuration));
+      const next = getBluetoothPrinterConfiguration();
+      setConfiguration(next);
+      setMessage(`${printerStatus.deviceName ?? "Impresora"} guardada como predeterminada. Se reconectará al imprimir mientras el navegador conserve el permiso.`);
+    } catch (error) {
+      setMessage(getBleErrorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="pos-bluetooth-printer-settings" aria-label="Impresora Bluetooth">
+      <div className="pos-bluetooth-printer-status">
+        <Bluetooth aria-hidden="true" size={17} />
+        <div><strong>{status.connected ? `Conectada: ${status.deviceName}` : "Impresora Bluetooth"}</strong><span>{status.connected ? "Conexión activa en este navegador." : "Selecciona una vez; se recordará y reconectará al imprimir."}</span></div>
+      </div>
+      <div className="pos-bluetooth-printer-controls">
+        <label className="field"><span>Impresora predeterminada</span><select onChange={(event) => selectPrinter(event.target.value)} value={configuration.defaultPrinterId ?? ""}><option value="">Buscar impresora…</option>{configuration.printers.map((printer) => <option key={printer.id} value={printer.id}>{printer.name}</option>)}</select></label>
+        <button className="ghost-button" disabled={busy || !status.supported} onClick={() => void findAndConnect()} type="button">{busy ? <LoaderCircle className="spin" size={16} /> : <Bluetooth size={16} />}{busy ? "Conectando…" : configuration.printers.length > 0 ? "Buscar / conectar" : "Buscar impresora"}</button>
+        {status.connected ? <button aria-label="Desconectar impresora" className="ghost-button" onClick={disconnectBlePrinter} title="Desconectar impresora Bluetooth" type="button"><X size={16} /></button> : null}
+      </div>
+      {message ? <small className={message.includes("guardada") ? "success" : "field-hint"} role="status">{message}</small> : null}
+    </section>
+  );
+}
+
 function ProductViewSettingsModal({
   canEditPizzaPhotos,
   onChange,
@@ -3749,6 +4074,7 @@ function ProductViewSettingsModal({
               </label>
             </div>
             <small className="pos-view-settings-help">Al desactivarla, la comanda y el ticket seleccionados se enviarán directamente a impresión.</small>
+            <PosBluetoothPrinterPreference />
           </section> : null}
           {activeTab === "photos" && canEditPizzaPhotos ? <PosPizzaImageSettings pizzas={pizzas} /> : null}
           {syncNotice ? <small className={syncNotice.startsWith("Guardado") || syncNotice.startsWith("Guardando") ? "success" : "error"}>{syncNotice}</small> : null}

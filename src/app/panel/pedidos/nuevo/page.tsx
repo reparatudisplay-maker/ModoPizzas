@@ -118,6 +118,11 @@ type PendingPaymentRow = {
   code: string;
   kind: "local" | "pickup" | "delivery";
   ordered_at: string;
+  cashier_service_mode?: "local" | "pickup" | "takeaway" | "delivery" | null;
+  cashier_dispatch_status?: "pending" | "delivered" | null;
+  source_channel?: string;
+  collection_party?: string;
+  payment_method?: string;
   customer_name: string | null;
   table_id: string | null;
   table_name_snapshot?: string | null;
@@ -144,6 +149,12 @@ type EditablePendingOrderRow = {
   table_id: string | null;
   source_channel: string;
   collection_party: string;
+  payment_method: string;
+  status: string;
+  total_cop: number | string;
+  delivery_cop: number | string;
+  cashier_dispatch_status: "pending" | "delivered";
+  cashier_service_mode: "local" | "pickup" | "takeaway" | "delivery";
   pos_order_items: Array<{
     id: string;
     item_kind: "pizza" | "sale_product" | "free_sale" | "temporary_menu";
@@ -155,6 +166,9 @@ type EditablePendingOrderRow = {
     sku_snapshot: string | null;
     unit_price_cop: number | string;
     notes: string | null;
+    base_used_source_kind: "inventory_item" | "preparation" | null;
+    base_used_inventory_item_id: string | null;
+    base_used_preparation_id: string | null;
     pos_order_temporary_menu_details: {
       catalog_code: string;
       components_snapshot: unknown;
@@ -182,7 +196,7 @@ type EditablePendingOrderRow = {
     observation: string | null;
     cash_movement_id: string | null;
   }>;
-  kitchen_order_items: Array<{ status: string }>;
+  kitchen_order_items: Array<{ order_item_id: string; status: string }>;
 };
 
 type PackagingRuleRow = {
@@ -353,7 +367,7 @@ export default async function NuevoPedidoPage({ searchParams }: { searchParams: 
     supabase.from("pos_orders").select("id, code, kind, ordered_at, customer_name, table_id, table_name_snapshot, total_cop, pos_order_items(item_kind, quantity, product_name_snapshot, unit_price_cop, line_subtotal_cop, inventory_item:inventory_items!pos_order_items_inventory_item_id_fkey(presentation_quantity, presentation_unit))").eq("payment_method", "pending").neq("status", "cancelled").order("ordered_at", { ascending: false }),
     (() => {
       const today = bogotaDayRange();
-      return supabase.from("pos_orders").select("id, code, kind, ordered_at, customer_name, table_id, table_name_snapshot, total_cop, pos_order_items(item_kind, quantity, product_name_snapshot, unit_price_cop, line_subtotal_cop, inventory_item:inventory_items!pos_order_items_inventory_item_id_fkey(presentation_quantity, presentation_unit))").neq("payment_method", "pending").neq("status", "cancelled").gte("ordered_at", today.from).lt("ordered_at", today.to).order("ordered_at", { ascending: false });
+      return supabase.from("pos_orders").select("id, code, kind, status, payment_method, source_channel, collection_party, cashier_service_mode, cashier_dispatch_status, ordered_at, customer_name, table_id, table_name_snapshot, total_cop, pos_order_items(item_kind, quantity, product_name_snapshot, unit_price_cop, line_subtotal_cop, inventory_item:inventory_items!pos_order_items_inventory_item_id_fkey(presentation_quantity, presentation_unit))").neq("payment_method", "pending").neq("status", "cancelled").gte("ordered_at", today.from).lt("ordered_at", today.to).order("ordered_at", { ascending: false });
     })(),
     supabase
       .from("pos_packaging_rules")
@@ -509,6 +523,12 @@ export default async function NuevoPedidoPage({ searchParams }: { searchParams: 
     didi_tu_negocio_commission_tax_percent: Number(setting.didi_tu_negocio_commission_tax_percent ?? 0)
   }));
   const orderTables: PosOrderTableOption[] = orderTablesResult.error ? [] : ((orderTablesResult.data ?? []) as PosOrderTableOption[]);
+  let paidPaymentRows: unknown = paidPaymentsResult.data;
+  if (paidPaymentsResult.error && /cashier_service_mode|cashier_dispatch_status/i.test(paidPaymentsResult.error.message)) {
+    const today = bogotaDayRange();
+    const fallback = await supabase.from("pos_orders").select("id, code, kind, ordered_at, customer_name, table_id, table_name_snapshot, total_cop, pos_order_items(item_kind, quantity, product_name_snapshot, unit_price_cop, line_subtotal_cop, inventory_item:inventory_items!pos_order_items_inventory_item_id_fkey(presentation_quantity, presentation_unit))").neq("payment_method", "pending").neq("status", "cancelled").gte("ordered_at", today.from).lt("ordered_at", today.to).order("ordered_at", { ascending: false });
+    paidPaymentRows = fallback.data;
+  }
   const pendingPayments: PosPendingPayment[] = ((pendingPaymentsResult.data ?? []) as unknown as PendingPaymentRow[]).map((order) => ({
     id: order.id,
     code: order.code,
@@ -527,11 +547,17 @@ export default async function NuevoPedidoPage({ searchParams }: { searchParams: 
       return [{ name: presentation && !item.product_name_snapshot.includes(presentation) ? `${item.product_name_snapshot} ${presentation}` : item.product_name_snapshot, quantity: Number(item.quantity), unit_price_cop: Number(item.unit_price_cop ?? 0), line_subtotal_cop: Number(item.line_subtotal_cop ?? 0) }];
     })
   }));
-  const paidTodayPayments: PosPendingPayment[] = ((paidPaymentsResult.data ?? []) as unknown as PendingPaymentRow[]).map((order) => ({
+  const paidTodayPayments: PosPendingPayment[] = ((paidPaymentRows ?? []) as unknown as PendingPaymentRow[]).map((order) => ({
     id: order.id,
     code: order.code,
     kind: order.kind,
+    service_mode: order.cashier_service_mode ?? (order.kind === "local" ? "local" : order.kind === "delivery" ? "delivery" : "pickup"),
+    dispatch_status: order.cashier_dispatch_status ?? "pending",
+    source_channel: order.source_channel,
+    collection_party: order.collection_party,
+    payment_method: order.payment_method,
     ordered_at: order.ordered_at,
+    can_change_table: true,
     customer_name: order.customer_name,
     table_id: order.table_id,
     table_name: order.table_name_snapshot ?? null,
@@ -645,22 +671,25 @@ export default async function NuevoPedidoPage({ searchParams }: { searchParams: 
   if (editOrderId) {
     const { data, error: pendingOrderError } = await supabase
       .from("pos_orders")
-      .select("id, code, kind, customer_name, customer_phone, notes, discount_cop, ordered_at, table_id, source_channel, collection_party, pos_order_items(id, item_kind, pizza_price_config_id, inventory_item_id, cart_line_key, quantity, product_name_snapshot, sku_snapshot, unit_price_cop, notes, pos_order_temporary_menu_details(catalog_code, components_snapshot, selection_snapshot), pos_order_item_additions(addition_id, name_snapshot, sku_snapshot, quantity, unit_price_cop)), pos_order_combo_snapshots(id), direct_sale_purchases(id, order_item_id, inventory_item_id, acquisition_unit_cost_cop, funds_origin, observation, cash_movement_id), kitchen_order_items(status)")
+      .select("id, code, kind, status, payment_method, total_cop, delivery_cop, cashier_dispatch_status, cashier_service_mode, customer_name, customer_phone, notes, discount_cop, ordered_at, table_id, source_channel, collection_party, pos_order_items(id, item_kind, pizza_price_config_id, inventory_item_id, cart_line_key, quantity, product_name_snapshot, sku_snapshot, unit_price_cop, notes, base_used_source_kind, base_used_inventory_item_id, base_used_preparation_id, pos_order_temporary_menu_details(catalog_code, components_snapshot, selection_snapshot), pos_order_item_additions(addition_id, name_snapshot, sku_snapshot, quantity, unit_price_cop)), pos_order_combo_snapshots(id), direct_sale_purchases(id, order_item_id, inventory_item_id, acquisition_unit_cost_cop, funds_origin, observation, cash_movement_id), kitchen_order_items(order_item_id, status)")
       .eq("id", editOrderId)
-      .eq("payment_method", "pending")
       .neq("status", "cancelled")
       .maybeSingle();
     const pendingOrder = data as unknown as EditablePendingOrderRow | null;
     if (pendingOrderError || !pendingOrder) {
-      editError = pendingOrderError?.message ?? "El pedido pendiente ya no está disponible para edición.";
+      editError = pendingOrderError?.message ?? "El pedido ya no está disponible para edición.";
+    } else if (pendingOrder.cashier_dispatch_status === "delivered") {
+      editError = "El pedido ya fue entregado (E) y solo puede consultarse.";
+    } else if (pendingOrder.payment_method !== "pending") {
+      editError = "La edición de pedidos cobrados aún está pendiente de habilitación.";
     } else if (pendingOrder.source_channel !== "direct" || pendingOrder.collection_party !== "business") {
-      editError = "Solo se pueden editar pedidos pendientes de cobro directo.";
+      editError = "Solo se pueden editar pedidos directos cobrados por la tienda.";
     } else if (pendingOrder.pos_order_combo_snapshots.length > 0) {
       editError = "Los combos pendientes todavía no se pueden editar de forma segura desde cobros pendientes.";
     } else if (pendingOrder.direct_sale_purchases.some((purchase) => purchase.cash_movement_id)) {
       editError = "Este pedido incluye una venta libre pagada desde caja y no se puede reemplazar sin alterar su movimiento de caja.";
-    } else if (pendingOrder.kitchen_order_items.some((item) => item.status !== "pending")) {
-      editError = "No se puede editar un pedido cuya preparación ya fue iniciada.";
+    } else if (pendingOrder.payment_method !== "pending" && !["cash", "card", "transfer", "mixed"].includes(pendingOrder.payment_method)) {
+      editError = "Este medio de pago requiere conciliación manual antes de editar el pedido.";
     } else {
       const directPurchasesByOrderItemId = new Map(pendingOrder.direct_sale_purchases.map((purchase) => [purchase.order_item_id, purchase]));
       const cart = pendingOrder.pos_order_items.map((item, index): CartLine | null => {
@@ -690,6 +719,9 @@ export default async function NuevoPedidoPage({ searchParams }: { searchParams: 
             quantity: Number(item.quantity),
             unit_price_cop: Number(item.unit_price_cop),
             notes: item.notes ?? undefined,
+            base_override: item.base_used_source_kind && (item.base_used_inventory_item_id || item.base_used_preparation_id)
+              ? { source_kind: item.base_used_source_kind, source_id: item.base_used_inventory_item_id ?? item.base_used_preparation_id ?? "" }
+              : null,
             additions: item.pos_order_item_additions.map((addition, additionIndex) => {
               const configured = additions.find((candidate) => candidate.id === addition.addition_id && candidate.size_id === pizzaWithPrice.price.size_id)
                 ?? additions.find((candidate) => candidate.id === addition.addition_id);
@@ -787,12 +819,23 @@ export default async function NuevoPedidoPage({ searchParams }: { searchParams: 
           code: pendingOrder.code,
           cart: cart as CartLine[],
           kind: pendingOrder.kind,
-          pickupMode: "pickup",
+          pickupMode: pendingOrder.cashier_service_mode === "takeaway" ? "takeaway" : "pickup",
           tableId: pendingOrder.table_id ?? "",
           customerName: pendingOrder.customer_name ?? "",
           customerPhone: pendingOrder.customer_phone ?? "",
           notes: pendingOrder.notes ?? "",
           discountCop: Number(pendingOrder.discount_cop ?? 0),
+          deliveryCop: Number(pendingOrder.delivery_cop ?? 0),
+          totalCop: Number(pendingOrder.total_cop ?? 0),
+          paymentMethod: pendingOrder.payment_method,
+          isPaid: pendingOrder.payment_method !== "pending",
+          preparedLineKeys: pendingOrder.kitchen_order_items
+            .filter((item) => item.status === "in_preparation" || item.status === "prepared")
+            .map((item) => {
+              const orderItem = pendingOrder.pos_order_items.find((candidate) => candidate.id === item.order_item_id);
+              return orderItem ? orderItem.cart_line_key ?? `edit-${orderItem.id}` : null;
+            })
+            .filter((key): key is string => Boolean(key)),
           saleDate
         };
       }

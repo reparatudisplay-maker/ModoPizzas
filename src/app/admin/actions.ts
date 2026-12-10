@@ -3786,6 +3786,9 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
   const deliveryCop = getDecimal(formData, "delivery_cop", 0);
   const cashReceivedCop = getDecimal(formData, "cash_received_cop", 0);
   const cashChangeCop = getDecimal(formData, "cash_change_cop", 0);
+  const mixedCashCop = getDecimal(formData, "mixed_cash_cop", 0);
+  const mixedTransferCop = getDecimal(formData, "mixed_transfer_cop", 0);
+  const mixedCashReceivedCop = getDecimal(formData, "mixed_cash_received_cop", 0);
   const notes = getString(formData, "notes");
   const tableId = getOptionalString(formData, "table_id");
   const saleDate = getString(formData, "sale_date");
@@ -3797,7 +3800,12 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
   const pickupMode = getString(formData, "pickup_mode") || "pickup";
   const allowPendingStock = getString(formData, "allow_pending_stock") === "true";
   const replacePendingOrderId = getOptionalString(formData, "replace_pending_order_id");
+  const paidOrderEdit = getString(formData, "paid_order_edit") === "true";
+  const paidEditAdjustmentMethod = getString(formData, "paid_edit_adjustment_method");
+  const paidEditCashReceivedCop = getDecimal(formData, "paid_edit_cash_received_cop", 0);
+  const reintegratePreparedIngredients = getString(formData, "reintegrate_prepared_ingredients") === "true";
 
+  if (paidOrderEdit) return { status: "error", message: "La edición de pedidos cobrados aún está pendiente de habilitación." };
   if (!["local", "pickup", "delivery"].includes(kind)) return { status: "error", message: "Selecciona el tipo de pedido." };
   if (tableId && kind !== "local") return { status: "error", message: "La mesa solo aplica para consumo en local." };
   if (!["cash", "card", "transfer", "mixed", "pending", "rappi", "didi"].includes(paymentMethod)) return { status: "error", message: "Selecciona la forma de pago." };
@@ -3808,6 +3816,9 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
   if (sourceChannel === "didi" && !["didi_standard", "didi_tu_negocio"].includes(platformService)) return { status: "error", message: "Selecciona el servicio de DiDi." };
   if (sourceChannel === "didi" && collectionParty === "platform" && paymentMethod !== "didi") return { status: "error", message: "DiDi debe recaudar este pedido cuando paga el cliente." };
   if (sourceChannel === "didi" && collectionParty === "business" && !["cash", "card", "transfer", "mixed", "pending"].includes(paymentMethod)) return { status: "error", message: "Selecciona la forma de pago recibida por la tienda." };
+  if (paidOrderEdit && (!replacePendingOrderId || paymentMethod !== "pending" || sourceChannel !== "direct" || collectionParty !== "business")) return { status: "error", message: "La edición de un pedido cobrado debe conservar su registro financiero directo." };
+  if (paidOrderEdit && !["", "cash", "transfer", "refund_cash"].includes(paidEditAdjustmentMethod)) return { status: "error", message: "El ajuste de pago seleccionado no es válido." };
+  if (paidOrderEdit && paidEditCashReceivedCop < 0) return { status: "error", message: "El efectivo recibido no es válido." };
   if (!["none", "percentage", "amount"].includes(discountType)) return { status: "error", message: "El tipo de descuento no es válido." };
   if (discountType === "none" && (discountValue !== 0 || discountCop !== 0)) return { status: "error", message: "El descuento no es válido." };
   if (discountType === "percentage" && (discountValue <= 0 || discountValue >= 100)) return { status: "error", message: "El descuento porcentual debe ser mayor que cero y menor al 100%." };
@@ -3822,7 +3833,10 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
 
   if (!Array.isArray(items) || items.length === 0) return { status: "error", message: "Agrega al menos un producto al pedido." };
   if (paymentMethod === "cash" && cashReceivedCop <= 0) return { status: "error", message: "Confirma el cobro en efectivo." };
-  if (paymentMethod === "cash") {
+  if (paymentMethod === "mixed" && (mixedCashCop <= 0 || mixedTransferCop <= 0 || mixedCashReceivedCop < mixedCashCop)) {
+    return { status: "error", message: "Ingresa efectivo y transferencia; el efectivo recibido debe cubrir su parte." };
+  }
+  if (paymentMethod === "cash" || paymentMethod === "mixed") {
     const { data: cashSession, error: cashSessionError } = await supabase
       .from("cash_sessions")
       .select("id")
@@ -4003,6 +4017,22 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
   let data: unknown;
   let error: { code?: string; message: string; details?: string | null } | null;
   if (replacePendingOrderId) {
+    ({ data, error } = await supabase.rpc("replace_pos_order_with_paid_pending_dispatch", {
+      p_original_order_id: replacePendingOrderId,
+      ...platformServiceArgs,
+      p_items: directSaleItems.length > 0 ? operationalItems : rpcItems,
+      p_pickup_mode: pickupMode,
+      p_line_pricing: platformLinePricing,
+      p_direct_sales: directSalesPayload.flatMap((item) => item.payload ? [item.payload] : []),
+      p_allow_pending_stock: allowPendingStock,
+      p_packaging_quantities: packagingQuantities,
+      p_paid_edit: paidOrderEdit,
+      p_adjustment_method: paidOrderEdit ? paidEditAdjustmentMethod || null : null,
+      p_adjustment_cash_received: paidOrderEdit && paidEditCashReceivedCop ? paidEditCashReceivedCop : null,
+      p_reintegrate_prepared: reintegratePreparedIngredients
+    }));
+    if (error?.code === "PGRST202") return { status: "error", message: "La edición financiera de pedidos pendientes de entrega estará disponible cuando se aplique la actualización pendiente." };
+  } else if (replacePendingOrderId) {
     ({ data, error } = await supabase.rpc("replace_pending_pos_order_with_packaging", {
       p_original_order_id: replacePendingOrderId,
       ...platformServiceArgs,
@@ -4014,6 +4044,21 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
       p_packaging_quantities: packagingQuantities
     }));
     if (error?.code === "PGRST202") return { status: "error", message: "La edición de pedidos pendientes estará disponible cuando se aplique la actualización pendiente." };
+  } else if (paymentMethod === "mixed") {
+    ({ data, error } = await supabase.rpc("create_pos_order_with_mixed_payment", {
+      ...platformPaymentArgs,
+      p_items: directSaleItems.length > 0 ? operationalItems : rpcItems,
+      p_pickup_mode: pickupMode,
+      p_platform_service: platformService,
+      p_line_pricing: platformLinePricing,
+      p_direct_sales: directSalesPayload.flatMap((item) => item.payload ? [item.payload] : []),
+      p_allow_pending_stock: allowPendingStock,
+      p_packaging_quantities: packagingQuantities,
+      p_mixed_cash_cop: mixedCashCop,
+      p_mixed_transfer_cop: mixedTransferCop,
+      p_mixed_cash_received_cop: mixedCashReceivedCop
+    }));
+    if (error?.code === "PGRST202") return { status: "error", message: "El registro de pago mixto requiere aplicar la actualización pendiente." };
   } else if (packagingQuantities.length > 0) {
     ({ data, error } = await supabase.rpc("create_pos_order_with_packaging", {
       ...platformServiceArgs,
@@ -4053,6 +4098,9 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
   }
 
   if (error) {
+    if (paidOrderEdit && /abre caja|caja.*abierta/i.test(error.message)) {
+      return { status: "error", message: error.message, requiresCashSession: true };
+    }
     if (hasTemporaryMenuItems && (error.code === "PGRST202" || /producto temporal|temporary_menu|pos_temporary_menu|tipo de item no valido/i.test(error.message))) {
       return { status: "error", message: "Las ventas temporales de Alitas y Lasañas requieren aplicar la actualización pendiente de POS." };
     }
@@ -4084,38 +4132,68 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
   const order = data as PosOrderActionState["order"];
   const transactionCompletedAt = performance.now();
   let postCreateWarning: string | null = null;
-  if (order?.id && tableId) {
-    const { error: tableError } = await supabase.rpc("assign_pos_order_table", {
-      p_order_id: order.id,
-      p_table_id: tableId
+  const postCreateTasks: Array<{
+    kind: "table" | "cashier" | "date" | "combo";
+    promise: PromiseLike<{ error: { message: string } | null }>;
+  }> = [];
+  if (order?.id && tableId) postCreateTasks.push({
+    kind: "table",
+    promise: supabase.rpc("assign_pos_order_table", { p_order_id: order.id, p_table_id: tableId })
+  });
+  if (order?.id) {
+    const serviceMode = kind === "local" ? "local" : kind === "delivery" ? "delivery" : pickupMode;
+    postCreateTasks.push({
+      kind: "cashier",
+      promise: supabase.rpc("update_pos_order_cashier_controls", {
+        p_order_id: order.id,
+        p_service_mode: serviceMode,
+        p_dispatch_status: null
+      })
     });
-    if (tableError) postCreateWarning = `El pedido fue confirmado, pero no se pudo asignar la mesa: ${tableError.message}`;
   }
   if (order?.id && operationalSaleAt && !replacePendingOrderId) {
-    const { error: operationalDateError } = await supabase.rpc("update_pos_order_operational_date", {
-      p_order_id: order.id,
-      p_ordered_at: operationalSaleAt
+    postCreateTasks.push({
+      kind: "date",
+      promise: supabase.rpc("update_pos_order_operational_date", {
+        p_order_id: order.id,
+        p_ordered_at: operationalSaleAt
+      })
     });
-    if (operationalDateError) return { status: "error", message: `Pedido ${order.code} creado, pero no se pudo aplicar la fecha de venta: ${operationalDateError.message}` };
   }
   if (order?.id && comboSnapshots.length > 0) {
-    const { error: snapshotError } = await supabase.from("pos_order_combo_snapshots").insert(
-      comboSnapshots.map((snapshot) => ({
-        order_id: order.id,
-        combo_config_id: snapshot.combo_config_id,
-        cart_line_key: snapshot.cart_line_key,
-        sku: snapshot.sku,
-        name: snapshot.name,
-        quantity: snapshot.quantity,
-        unit_price_cop: snapshot.unit_price_cop,
-        normal_price_cop: snapshot.normal_price_cop,
-        savings_cop: snapshot.savings_cop,
-        price_adjustment_cop: snapshot.price_adjustment_cop,
-        choices: snapshot.choices
-      }))
-    );
-    if (snapshotError) return { status: "error", message: `Pedido creado, pero no se pudo guardar el resumen del combo: ${snapshotError.message}` };
+    postCreateTasks.push({
+      kind: "combo",
+      promise: supabase.from("pos_order_combo_snapshots").insert(
+        comboSnapshots.map((snapshot) => ({
+          order_id: order.id,
+          combo_config_id: snapshot.combo_config_id,
+          cart_line_key: snapshot.cart_line_key,
+          sku: snapshot.sku,
+          name: snapshot.name,
+          quantity: snapshot.quantity,
+          unit_price_cop: snapshot.unit_price_cop,
+          normal_price_cop: snapshot.normal_price_cop,
+          savings_cop: snapshot.savings_cop,
+          price_adjustment_cop: snapshot.price_adjustment_cop,
+          choices: snapshot.choices
+        }))
+      )
+    });
   }
+  const settledPostCreateTasks = await Promise.allSettled(postCreateTasks.map(({ promise }) => Promise.resolve(promise)));
+  const postCreateFailure = settledPostCreateTasks.flatMap((result, index) => {
+    if (result.status === "rejected") {
+      const reason = result.reason;
+      return [{ kind: postCreateTasks[index].kind, error: { message: reason instanceof Error ? reason.message : "Error de conexión." } }];
+    }
+    return result.value.error ? [{ kind: postCreateTasks[index].kind, error: result.value.error }] : [];
+  })[0];
+  const postCreateError = postCreateFailure?.error;
+  const postCreateErrorKind = postCreateFailure?.kind;
+  if (postCreateError && postCreateErrorKind === "table") postCreateWarning = `El pedido fue confirmado, pero no se pudo asignar la mesa: ${postCreateError.message}`;
+  if (postCreateError && postCreateErrorKind === "cashier") postCreateWarning = `El pedido fue confirmado, pero no se pudo guardar su modalidad de entrega: ${postCreateError.message}`;
+  if (postCreateError && postCreateErrorKind === "date") postCreateWarning = `El pedido fue confirmado, pero no se pudo aplicar la fecha de venta: ${postCreateError.message}`;
+  if (postCreateError && postCreateErrorKind === "combo") postCreateWarning = `El pedido fue confirmado, pero no se pudo guardar el resumen del combo: ${postCreateError.message}`;
 
   const postWriteCompletedAt = performance.now();
   revalidateOrderMutation();
@@ -4483,7 +4561,7 @@ export async function updatePosOrderOperationalDate(_previousState: FormActionSt
   return { status: "success", message: "Fecha operativa actualizada." };
 }
 
-export async function updatePosOrderPaymentMethod(_previousState: FormActionState, formData: FormData): Promise<FormActionState> {
+export async function updatePosOrderPaymentMethod(_previousState: FormActionState, formData: FormData): Promise<PosOrderActionState> {
   const supabase = await createServerSupabaseClient();
   const orderId = getString(formData, "order_id");
   const paymentMethod = getString(formData, "payment_method");
@@ -4512,6 +4590,19 @@ export async function updatePosOrderPaymentMethod(_previousState: FormActionStat
     payments = [{ method: paymentMethod, amount_cop: totalCop }];
   }
 
+  const requiresCashSession = paymentMethod === "cash" || (paymentMethod === "mixed" && getDecimal(formData, "mixed_cash_cop", 0) > 0);
+  if (requiresCashSession) {
+    const { data: cashSession, error: cashSessionError } = await supabase
+      .from("cash_sessions")
+      .select("id")
+      .eq("status", "open")
+      .order("opened_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (cashSessionError) return { status: "error", message: cashSessionError.message };
+    if (!cashSession) return { status: "error", message: "Abre caja antes de registrar pagos en efectivo.", requiresCashSession: true };
+  }
+
   const { error } = await supabase.rpc("correct_pos_order_payment_method", {
     p_order_id: orderId,
     p_payment_method: paymentMethod,
@@ -4534,12 +4625,12 @@ export async function updatePendingPosOrderTable(_previousState: FormActionState
 
   const { data: order, error: orderError } = await supabase
     .from("pos_orders")
-    .select("id, kind, payment_method, status")
+    .select("id, kind, status")
     .eq("id", orderId)
     .maybeSingle();
   if (orderError || !order) return { status: "error", message: orderError?.message ?? "El pedido ya no está disponible." };
-  if (order.payment_method !== "pending" || order.status === "cancelled") return { status: "error", message: "Solo puedes actualizar la mesa de un cobro pendiente activo." };
   if (order.kind !== "local") return { status: "error", message: "La mesa solo aplica para consumo en local." };
+  if (order.status === "cancelled" || order.status === "delivered") return { status: "error", message: "No puedes cambiar la mesa de un pedido cancelado o entregado." };
 
   const { error } = await supabase.rpc("assign_pos_order_table", {
     p_order_id: orderId,
@@ -4551,6 +4642,47 @@ export async function updatePendingPosOrderTable(_previousState: FormActionState
   revalidatePath("/panel/pedidos");
   revalidatePath("/panel/cocina");
   return { status: "success", message: tableId ? "Mesa actualizada." : "Mesa quitada del pedido." };
+}
+
+export async function markPosOrderDelivered(_previousState: FormActionState, formData: FormData): Promise<FormActionState> {
+  const supabase = await createServerSupabaseClient();
+  const orderId = getString(formData, "order_id");
+  if (!orderId) return { status: "error", message: "Pedido no válido." };
+
+  const { error } = await supabase.rpc("mark_pos_order_delivered", { p_order_id: orderId });
+  if (error) return { status: "error", message: error.message };
+
+  revalidatePath("/panel/pedidos/nuevo");
+  revalidatePath("/panel/pedidos");
+  revalidatePath("/panel/cocina");
+  return { status: "success", message: "Pedido marcado como despachado." };
+}
+
+export async function updatePosOrderCashierControls(_previousState: FormActionState, formData: FormData): Promise<FormActionState> {
+  const supabase = await createServerSupabaseClient();
+  const orderId = getString(formData, "order_id");
+  const serviceMode = getString(formData, "service_mode");
+  const dispatchStatus = getString(formData, "dispatch_status");
+  if (!orderId) return { status: "error", message: "Pedido no válido." };
+  if (serviceMode && !["local", "pickup", "takeaway", "delivery"].includes(serviceMode)) {
+    return { status: "error", message: "La modalidad seleccionada no es válida." };
+  }
+  if (dispatchStatus && !["pending", "delivered"].includes(dispatchStatus)) {
+    return { status: "error", message: "El estado de entrega no es válido." };
+  }
+  if (!serviceMode && !dispatchStatus) return { status: "error", message: "No hay cambios para guardar." };
+
+  const { error } = await supabase.rpc("update_pos_order_cashier_controls", {
+    p_order_id: orderId,
+    p_service_mode: serviceMode || null,
+    p_dispatch_status: dispatchStatus || null
+  });
+  if (error) return { status: "error", message: error.message };
+
+  revalidatePath("/panel/pedidos/nuevo");
+  revalidatePath("/panel/pedidos");
+  if (serviceMode) revalidatePath("/panel/cocina");
+  return { status: "success", message: "Control del pedido actualizado." };
 }
 
 export async function updateKitchenOrderItemStatus(_previousState: FormActionState, formData: FormData): Promise<FormActionState> {
