@@ -2334,12 +2334,30 @@ async function expandComboItemsForPos(
       const selected = group.group_kind === "pizza"
         ? choices.filter((choice) => allGroups.some(({ group: sourceGroup }) => sourceGroup.id === choice.group_id && sourceGroup.group_kind === "pizza" && Number(sourceGroup.sort_order ?? 0) === Number(group.sort_order ?? 0)))
         : choices.filter((choice) => choice.group_id === group.id);
-      const isHalfSelection = group.group_kind === "pizza" && Number(group.quantity_to_choose ?? 1) === 1 && selected.length === 2 && selected.every((choice) => choice.is_half === true);
-      const effectiveSelectedCount = isHalfSelection ? 1 : selected.length;
+      const selectedByPizzaSlot = group.group_kind === "pizza"
+        ? selected.reduce((slots, choice) => {
+            const sourceGroup = allGroups.find(({ group: candidate }) => candidate.id === choice.group_id)?.group;
+            const slotOrder = Number(choice.pizza_slot_order ?? sourceGroup?.sort_order ?? group.sort_order ?? 0);
+            slots.set(slotOrder, [...(slots.get(slotOrder) ?? []), choice]);
+            return slots;
+          }, new Map<number, PosComboCartChoice[]>())
+        : new Map<number, PosComboCartChoice[]>();
+      const halfSlots = new Set<number>();
+      for (const [slotOrder, slotChoices] of selectedByPizzaSlot) {
+        const isHalfSlot = slotChoices.length === 2 && slotChoices.every((choice) => choice.is_half === true);
+        if (isHalfSlot) halfSlots.add(slotOrder);
+      }
+      const effectiveSelectedCount = group.group_kind === "pizza"
+        ? [...selectedByPizzaSlot.values()].reduce((count, slotChoices) => count + (slotChoices.length === 2 && slotChoices.every((choice) => choice.is_half === true) ? 1 : slotChoices.length), 0)
+        : selected.length;
       if (group.is_required && effectiveSelectedCount !== Number(group.quantity_to_choose ?? 1)) throw new Error(`Selecciona ${group.quantity_to_choose} opcion(es) en ${group.name}.`);
-      if (!isHalfSelection && selected.length > Number(group.quantity_to_choose ?? 1)) throw new Error(`Hay demasiadas opciones en ${group.name}.`);
-      if (isHalfSelection) {
-        const flavorIds = selected.map((choice) => choice.id).filter(Boolean);
+      if (group.group_kind === "pizza" && [...selectedByPizzaSlot.values()].some((slotChoices) => slotChoices.length > 2 || (slotChoices.length === 2 && !slotChoices.every((choice) => choice.is_half === true)))) {
+        throw new Error(`Hay demasiadas opciones en ${group.name}.`);
+      }
+      if (group.group_kind !== "pizza" && selected.length > Number(group.quantity_to_choose ?? 1)) throw new Error(`Hay demasiadas opciones en ${group.name}.`);
+      for (const slotOrder of halfSlots) {
+        const slotChoices = selectedByPizzaSlot.get(slotOrder) ?? [];
+        const flavorIds = slotChoices.map((choice) => choice.id).filter(Boolean);
         const { data: halfFlavors, error: halfFlavorsError } = await supabase
           .from("pizza_price_configs")
           .select("id, pizza_flavors(allows_half_and_half)")
@@ -2366,7 +2384,7 @@ async function expandComboItemsForPos(
           if (priceError) throw new Error(priceError.message);
           if (!price) throw new Error(`La pizza seleccionada en ${group.name} no tiene precio activo.`);
           const sourceVariant = allGroups.find(({ group: candidate }) => candidate.id === sourceGroup.id)?.candidate;
-          return { ...choice, variant_id: sourceVariant?.id ?? variant.id, applied_variant_id: variant.id, applied_variant_name: variant.name, kind: "pizza" as const, id: price.id, unit_price_cop: Number(price.sale_price_cop ?? 0), pizza_slot_order: Number(sourceGroup.sort_order ?? 0), is_half: isHalfSelection, line_key: choice.line_key };
+          return { ...choice, variant_id: sourceVariant?.id ?? variant.id, applied_variant_id: variant.id, applied_variant_name: variant.name, kind: "pizza" as const, id: price.id, unit_price_cop: Number(price.sale_price_cop ?? 0), pizza_slot_order: Number(choice.pizza_slot_order ?? sourceGroup.sort_order ?? 0), is_half: halfSlots.has(Number(choice.pizza_slot_order ?? sourceGroup.sort_order ?? 0)), line_key: choice.line_key };
         }
         const { data: product, error: productError } = await supabase
           .from("pos_sale_product_references")
