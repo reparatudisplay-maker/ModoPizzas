@@ -188,7 +188,7 @@ export function PurchaseListWorkspace({ purchases }: { purchases: PurchaseListRo
               </div>
               {isExpanded ? (
                 <div className="purchase-list-row-details" id={`purchase-lines-${purchase.id}`}>
-                  <div className="purchase-line-grid purchase-line-grid-header" aria-hidden="true">
+                  <div className="purchase-history-line-grid purchase-history-line-grid-header" aria-hidden="true">
                     <span>Producto</span>
                     <span>Presentacion</span>
                     <span>Cantidad</span>
@@ -197,7 +197,7 @@ export function PurchaseListWorkspace({ purchases }: { purchases: PurchaseListRo
                   </div>
                   <div className="purchase-line-list" aria-label={`Detalle de ${purchase.product}`}>
                     {purchase.product_lines.map((line, index) => (
-                      <div className="purchase-line-grid" key={line.id}>
+                      <div className="purchase-history-line-grid" key={line.id}>
                         <div className="purchase-line-product"><small>{index + 1}</small><strong>{line.product}</strong></div>
                         <div><small>Presentacion</small><span>{line.presentation}</span></div>
                         <div><small>Cantidad</small><span>{line.quantity}</span></div>

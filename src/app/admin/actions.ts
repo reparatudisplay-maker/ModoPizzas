@@ -469,7 +469,7 @@ export async function regularizePendingInventoryDebts(_previousState: FormAction
 }
 
 export type KitchenTicket = {
-  order: { id: string; code: string; kind: string; ordered_at: string; table_name: string | null };
+  order: { id: string; code: string; kind: string; ordered_at: string; table_name: string | null; notes: string | null };
   items: Array<{
     id: string;
     kind: "pizza" | "sale_product";
@@ -698,6 +698,7 @@ export type ProductionActionState = FormActionState & {
 
 export type PosOrderActionState = FormActionState & {
   requiresCashSession?: boolean;
+  confirmationOutcomeUnknown?: boolean;
   stockShortages?: PosStockShortage[];
   order?: {
     id: string;
@@ -1537,6 +1538,139 @@ export async function saveInventoryItem(_previousState: FormActionState, formDat
   return { status: "success", message: "Guardado correctamente" };
 }
 
+export type CommercialInventoryReference = {
+  id: string;
+  name: string;
+  sku: string | null;
+  unit: "g" | "kg" | "ml" | "l" | "unit";
+  item_kind: "ingredient" | "sale_product" | "supply" | null;
+  purchase_mode: "total_weight" | "packages" | null;
+  brand_id: string | null;
+  presentation_quantity: number | null;
+  presentation_unit: "g" | "kg" | "ml" | "l" | "unit" | null;
+  is_active: boolean;
+};
+
+export type CommercialCodeLookupResult =
+  | { status: "found"; message: string; code: string; association_id: string; symbology: string; reference: CommercialInventoryReference }
+  | { status: "not_found"; message: string; code: string }
+  | { status: "error"; message: string };
+
+async function currentUserCan(supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>, permission: string) {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return false;
+  const { data, error } = await supabase.rpc("current_user_has_permission", { p_permission_code: permission });
+  if (error) throw new Error(error.message);
+  return Boolean(data);
+}
+
+export async function lookupPurchaseCommercialCode(value: string): Promise<CommercialCodeLookupResult> {
+  const code = value.trim();
+  if (!code || code.length > 500) return { status: "error", message: "El código escaneado no es válido." };
+  const supabase = await createServerSupabaseClient();
+  try {
+    const canRead = await Promise.all(["compras.view", "compras.create", "compras.edit"].map((permission) => currentUserCan(supabase, permission)));
+    if (!canRead.some(Boolean)) return { status: "error", message: "No tienes permiso para consultar códigos comerciales desde Compras." };
+    const { data, error } = await supabase
+      .from("inventory_item_commercial_codes")
+      .select("id, code, symbology, inventory_items!inner(id, name, sku, unit, item_kind, purchase_mode, brand_id, presentation_quantity, presentation_unit, is_active)")
+      .eq("code", code)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) return { status: "not_found", message: "Código no registrado.", code };
+    const reference = data.inventory_items as unknown as CommercialInventoryReference;
+    if (!reference.is_active) return { status: "error", message: "El código está asociado a una referencia inactiva. Corrígela desde Productos." };
+    return { status: "found", message: "Referencia identificada.", code, association_id: data.id, symbology: data.symbology, reference };
+  } catch (error) {
+    return { status: "error", message: error instanceof Error ? error.message : "No se pudo consultar el código." };
+  }
+}
+
+export async function saveCommercialCodeAssociation(input: { code: string; inventory_item_id: string; symbology?: string; confirmed_reassignment?: boolean }): Promise<{ status: "success" | "error" | "confirmation_required"; message: string; association_id?: string; current_reference?: CommercialInventoryReference }> {
+  const code = input.code.trim();
+  const referenceId = input.inventory_item_id.trim();
+  if (!code || code.length > 500 || !referenceId) return { status: "error", message: "Selecciona una referencia e ingresa un código válido." };
+  const supabase = await createServerSupabaseClient();
+  try {
+    const [canEditProducts, canCreatePurchase, canEditPurchase] = await Promise.all([
+      currentUserCan(supabase, "productos.edit"),
+      currentUserCan(supabase, "compras.create"),
+      currentUserCan(supabase, "compras.edit")
+    ]);
+    if (!canEditProducts && !canCreatePurchase && !canEditPurchase) return { status: "error", message: "No tienes permiso para asociar códigos comerciales." };
+
+    const { data: reference, error: referenceError } = await supabase.from("inventory_items").select("id, is_active").eq("id", referenceId).maybeSingle();
+    if (referenceError) throw new Error(referenceError.message);
+    if (!reference?.is_active) return { status: "error", message: "La referencia seleccionada no existe o está inactiva." };
+
+    const { data: existing, error: lookupError } = await supabase
+      .from("inventory_item_commercial_codes")
+      .select("id, inventory_item_id, symbology, inventory_items!inner(id, name, sku, unit, item_kind, purchase_mode, brand_id, presentation_quantity, presentation_unit, is_active)")
+      .eq("code", code)
+      .maybeSingle();
+    if (lookupError) throw new Error(lookupError.message);
+    if (existing?.inventory_item_id === referenceId) return { status: "success", message: "El código ya está asociado a esta referencia.", association_id: existing.id };
+    if (existing) {
+      if (!input.confirmed_reassignment) return { status: "confirmation_required", message: "Este código ya identifica otra referencia. Confirma explícitamente el cambio.", association_id: existing.id, current_reference: existing.inventory_items as unknown as CommercialInventoryReference };
+      if (!canEditProducts) return { status: "error", message: "Solo un usuario con permiso de edición de Productos puede corregir una asociación existente." };
+      const { data, error } = await supabase.from("inventory_item_commercial_codes").update({ inventory_item_id: referenceId, symbology: input.symbology ?? existing.symbology, updated_by: (await supabase.auth.getUser()).data.user?.id }).eq("id", existing.id).select("id").single();
+      if (error) throw new Error(error.message);
+      revalidatePath("/panel/productos");
+      return { status: "success", message: "Asociación corregida y registrada en auditoría.", association_id: data.id };
+    }
+    const { data, error } = await supabase.from("inventory_item_commercial_codes").insert({ code, inventory_item_id: referenceId, symbology: input.symbology ?? "unknown", created_by: (await supabase.auth.getUser()).data.user?.id, updated_by: (await supabase.auth.getUser()).data.user?.id }).select("id").single();
+    if (error) throw new Error(error.message);
+    revalidatePath("/panel/compras");
+    revalidatePath("/panel/productos");
+    return { status: "success", message: "Código comercial asociado.", association_id: data.id };
+  } catch (error) {
+    return { status: "error", message: error instanceof Error ? error.message : "No se pudo guardar la asociación." };
+  }
+}
+
+export async function deleteCommercialCodeAssociation(id: string): Promise<FormActionState> {
+  const associationId = id.trim();
+  if (!associationId) return { status: "error", message: "La asociación no es válida." };
+  const supabase = await createServerSupabaseClient();
+  try {
+    if (!(await currentUserCan(supabase, "productos.edit"))) return { status: "error", message: "No tienes permiso para administrar códigos comerciales." };
+    const { error } = await supabase.from("inventory_item_commercial_codes").delete().eq("id", associationId);
+    if (error) throw new Error(error.message);
+    revalidatePath("/panel/productos");
+    revalidatePath("/panel/compras");
+    return { status: "success", message: "Código comercial eliminado; la auditoría se conserva." };
+  } catch (error) {
+    return { status: "error", message: error instanceof Error ? error.message : "No se pudo eliminar la asociación." };
+  }
+}
+
+export async function createInventoryItemWithCommercialCode(input: { name: string; item_kind: "ingredient" | "sale_product" | "supply"; unit: "g" | "kg" | "ml" | "l" | "unit"; purchase_mode: "total_weight" | "packages"; code: string; symbology?: string; brand_id?: string | null }): Promise<{ status: "success" | "error"; message: string; reference?: CommercialInventoryReference }> {
+  const name = upperText(input.name);
+  const code = input.code.trim();
+  if (!name || !code) return { status: "error", message: "Completa el nombre del producto y el código comercial." };
+  const supabase = await createServerSupabaseClient();
+  try {
+    if (!(await currentUserCan(supabase, "productos.create"))) return { status: "error", message: "No tienes permiso para crear productos." };
+    const { data, error } = await supabase.rpc("create_inventory_item_with_commercial_code", {
+      p_name: name,
+      p_item_kind: input.item_kind,
+      p_unit: input.unit,
+      p_purchase_mode: input.purchase_mode,
+      p_code: code,
+      p_symbology: input.symbology ?? "unknown",
+      p_brand_id: input.brand_id ?? null
+    });
+    if (error) throw new Error(error.message);
+    const reference = data as unknown as CommercialInventoryReference;
+    revalidateInventory();
+    revalidatePath("/panel/productos");
+    revalidatePath("/panel/compras");
+    return { status: "success", message: "Producto creado y código asociado.", reference };
+  } catch (error) {
+    return { status: "error", message: error instanceof Error ? error.message : "No se pudo crear el producto." };
+  }
+}
+
 export async function saveProductCategoryInline(_previousState: CategoryActionState, formData: FormData): Promise<CategoryActionState> {
   const id = getOptionalString(formData, "id");
   const supabase = await createServerSupabaseClient();
@@ -1822,6 +1956,7 @@ type PosProductViewSettingsInput = {
   showPizzaCategory: boolean;
   showPizzaPrice: boolean;
   showPrintPreview: boolean;
+  cashViewMode: "floating" | "section";
 };
 
 function parsePosProductViewSettings(value: unknown): PosProductViewSettingsInput | null {
@@ -1838,7 +1973,8 @@ function parsePosProductViewSettings(value: unknown): PosProductViewSettingsInpu
     showPizzaFlavor: settings.showPizzaFlavor as boolean,
     showPizzaCategory: settings.showPizzaCategory as boolean,
     showPizzaPrice: settings.showPizzaPrice as boolean,
-    showPrintPreview: typeof settings.showPrintPreview === "boolean" ? settings.showPrintPreview : true
+    showPrintPreview: typeof settings.showPrintPreview === "boolean" ? settings.showPrintPreview : true,
+    cashViewMode: settings.cashViewMode === "section" ? "section" : "floating"
   };
 }
 
@@ -3790,9 +3926,21 @@ export async function voidPhysicalInventoryCount(
   }
 }
 
+function withPosTaskTimeout<T>(promise: PromiseLike<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`La actualización posterior tardó más de ${timeoutMs / 1000} segundos.`)), timeoutMs);
+    Promise.resolve(promise).then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error: unknown) => { clearTimeout(timer); reject(error); }
+    );
+  });
+}
+
 export async function createPosOrder(_previousState: PosOrderActionState, formData: FormData): Promise<PosOrderActionState> {
   const performanceStartedAt = performance.now();
-  const supabase = await createServerSupabaseClient();
+  let confirmationStage: "validation" | "commit" | "post_commit" = "validation";
+  try {
+  const supabase = await createServerSupabaseClient({ requestTimeoutMs: 45_000 });
   const kind = getString(formData, "kind");
   const paymentMethod = getString(formData, "payment_method");
   const itemsRaw = getString(formData, "items");
@@ -4032,6 +4180,7 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
   };
   const platformServiceArgs = { ...platformPaymentArgs, p_platform_service: platformService };
   const validationCompletedAt = performance.now();
+  confirmationStage = "commit";
   let data: unknown;
   let error: { code?: string; message: string; details?: string | null } | null;
   if (replacePendingOrderId) {
@@ -4116,6 +4265,14 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
   }
 
   if (error) {
+    if (confirmationStage === "commit" && /abort|timeout|timed out|fetch failed|network|connection/i.test(error.message)) {
+      console.error("[pos-order-confirmation]", JSON.stringify({ stage: confirmationStage, timedOut: /abort|timeout|timed out/i.test(error.message) }));
+      return {
+        status: "error",
+        confirmationOutcomeUnknown: true,
+        message: "No llegó confirmación del servidor. Verifica Cobros del día o Listado de pedidos antes de volver a enviarlo."
+      };
+    }
     if (paidOrderEdit && /abre caja|caja.*abierta/i.test(error.message)) {
       return { status: "error", message: error.message, requiresCashSession: true };
     }
@@ -4148,6 +4305,7 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
     return { status: "error", message: error.message };
   }
   const order = data as PosOrderActionState["order"];
+  confirmationStage = "post_commit";
   const transactionCompletedAt = performance.now();
   let postCreateWarning: string | null = null;
   const postCreateTasks: Array<{
@@ -4198,7 +4356,7 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
       )
     });
   }
-  const settledPostCreateTasks = await Promise.allSettled(postCreateTasks.map(({ promise }) => Promise.resolve(promise)));
+  const settledPostCreateTasks = await Promise.allSettled(postCreateTasks.map(({ promise }) => withPosTaskTimeout(promise, 8_000)));
   const postCreateFailure = settledPostCreateTasks.flatMap((result, index) => {
     if (result.status === "rejected") {
       const reason = result.reason;
@@ -4216,7 +4374,7 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
   const postWriteCompletedAt = performance.now();
   revalidateOrderMutation();
   const revalidationCompletedAt = performance.now();
-  if (process.env.POS_ORDER_PERFORMANCE_LOGS === "true") {
+  if (process.env.NODE_ENV !== "production" || process.env.POS_ORDER_PERFORMANCE_LOGS === "true") {
     // Optional operational telemetry: no order, customer, or inventory identifiers are logged.
     console.info("[pos-order-performance]", JSON.stringify({
       event: "confirmation",
@@ -4232,6 +4390,25 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
     message: postCreateWarning ?? (replacePendingOrderId ? "Pedido pendiente actualizado correctamente." : "Pedido confirmado correctamente."),
     order
   };
+  } catch (error) {
+    const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+    console.error("[pos-order-confirmation]", JSON.stringify({ stage: confirmationStage, timedOut }));
+    if (confirmationStage === "commit" || confirmationStage === "post_commit") {
+      return {
+        status: "error",
+        confirmationOutcomeUnknown: true,
+        message: confirmationStage === "post_commit"
+          ? "El pedido se guardó, pero una actualización adicional no respondió a tiempo. Verifica el pedido antes de volver a intentarlo."
+          : "No llegó confirmación del servidor. Verifica Cobros del día o Listado de pedidos antes de volver a enviarlo."
+      };
+    }
+    return {
+      status: "error",
+      message: timedOut
+        ? "La conexión con el servidor de datos tardó demasiado. Revisa tu conexión e inténtalo nuevamente."
+        : error instanceof Error ? error.message : "No se pudo validar el pedido."
+    };
+  }
 }
 
 export async function acceptPublicOrderRequest(_previousState: FormActionState, formData: FormData): Promise<FormActionState> {
@@ -4301,7 +4478,7 @@ export async function getKitchenTicket(orderId: string): Promise<KitchenTicketSt
     supabase.rpc("get_kitchen_ticket", { p_order_id: orderId }),
     supabase
       .from("pos_orders")
-      .select("table_name_snapshot, pos_order_items(id, item_kind, inventory_item:inventory_items!pos_order_items_inventory_item_id_fkey(presentation_quantity, presentation_unit))")
+      .select("table_name_snapshot, notes, pos_order_items(id, item_kind, inventory_item:inventory_items!pos_order_items_inventory_item_id_fkey(presentation_quantity, presentation_unit))")
       .eq("id", orderId)
       .maybeSingle()
   ]);
@@ -4403,7 +4580,8 @@ export async function getKitchenTicket(orderId: string): Promise<KitchenTicketSt
         code: text(rawOrder.code),
         kind: text(rawOrder.kind),
         ordered_at: text(rawOrder.ordered_at),
-        table_name: optionalText(orderDetails.table_name_snapshot) ?? optionalText(rawOrder.table_name_snapshot)
+        table_name: optionalText(orderDetails.table_name_snapshot) ?? optionalText(rawOrder.table_name_snapshot),
+        notes: optionalText(orderDetails.notes)
       },
       items,
       summary: {

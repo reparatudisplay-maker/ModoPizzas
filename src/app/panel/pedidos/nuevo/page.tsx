@@ -16,7 +16,8 @@ const defaultProductViewSettings: ProductViewSettings = {
   showPizzaFlavor: true,
   showPizzaCategory: true,
   showPizzaPrice: true,
-  showPrintPreview: true
+  showPrintPreview: true,
+  cashViewMode: "floating"
 };
 
 type PriceRow = {
@@ -224,7 +225,8 @@ function parseProductViewSettings(value: unknown): ProductViewSettings {
     showPizzaFlavor: typeof settings.showPizzaFlavor === "boolean" ? settings.showPizzaFlavor : defaultProductViewSettings.showPizzaFlavor,
     showPizzaCategory: typeof settings.showPizzaCategory === "boolean" ? settings.showPizzaCategory : defaultProductViewSettings.showPizzaCategory,
     showPizzaPrice: typeof settings.showPizzaPrice === "boolean" ? settings.showPizzaPrice : defaultProductViewSettings.showPizzaPrice,
-    showPrintPreview: typeof settings.showPrintPreview === "boolean" ? settings.showPrintPreview : defaultProductViewSettings.showPrintPreview
+    showPrintPreview: typeof settings.showPrintPreview === "boolean" ? settings.showPrintPreview : defaultProductViewSettings.showPrintPreview,
+    cashViewMode: settings.cashViewMode === "section" ? "section" : "floating"
   };
 }
 

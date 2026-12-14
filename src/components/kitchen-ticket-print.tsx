@@ -103,6 +103,9 @@ export const KitchenTicketDocument = ({ compact = false, template = defaultPrint
         {[ticket.order.kind === "local" ? ticket.order.table_name : null, kindLabel(ticket.order.kind), formatTicketDate(ticket.order.ordered_at)].filter(Boolean).join(" - ")}
       </PrintTemplatePart>
     </div>,
+    kitchen_order_observation: (element) => ticket.order.notes?.trim()
+      ? <div className="kitchen-ticket-order-observation"><PrintTemplatePart as="b" element={element} part="title">OBSERVACIÓN:</PrintTemplatePart><PrintTemplatePart element={element} part="value">{ticket.order.notes}</PrintTemplatePart></div>
+      : null,
     kitchen_pizzas: pizzaSection,
     kitchen_delivery: (element) => deliveryItems.length > 0 ? <section className="kitchen-ticket-delivery"><PrintTemplatePart as="b" element={element} part="title">PARA ENTREGAR</PrintTemplatePart><ul>{deliveryItems.map((item) => <li key={item.id}><PrintTemplatePart element={element} part="value">{item.quantity} × {deliveryLabel(item)}</PrintTemplatePart></li>)}</ul></section> : null,
     kitchen_summary: (element) => pizzaItems.length > 1 ? <section className="kitchen-ticket-summary">

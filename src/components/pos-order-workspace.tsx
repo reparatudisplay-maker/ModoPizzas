@@ -6,7 +6,7 @@ import { Fragment, type CSSProperties, type FormEvent, type ReactNode } from "re
 import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { flushSync, useFormStatus } from "react-dom";
 import { useRouter } from "next/navigation";
-import { BadgePercent, Banknote, Bike, Bluetooth, CarFront, CheckCircle2, ChevronLeft, ChevronRight, Clock, CupSoda, Drumstick, Edit3, HandCoins, Landmark, LoaderCircle, Minus, Moon, PackagePlus, PackageSearch, Pencil, Pizza, Plus, Printer, ReceiptText, Repeat2, RotateCcw, Sandwich, Search, Settings, ShoppingBag, ShoppingCart, Star, Store, Sun, Truck, WalletCards, X, Zap } from "lucide-react";
+import { BadgePercent, Banknote, Bike, Bluetooth, CarFront, CheckCircle2, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Clock, Coins, CupSoda, Drumstick, Edit3, HandCoins, Landmark, LoaderCircle, Minus, Moon, PackagePlus, PackageSearch, Pencil, Pizza, Plus, Printer, ReceiptText, Repeat2, RotateCcw, Sandwich, Search, Settings, ShoppingBag, ShoppingCart, Star, Store, Sun, Truck, WalletCards, X, Zap } from "lucide-react";
 import { createPosOrder, getPosInventoryConsumptionPreview, openCashSessionAction, savePosPizzaImage, savePosProductViewSettings, updatePendingPosOrderTable, updatePosOrderCashierControls, updatePosOrderPaymentMethod, type FormActionState, type PosInventoryConsumptionPreview, type PosOrderActionState, type PosStockShortage } from "@/app/admin/actions";
 import { formatColombianNumber, formatCop } from "@/lib/format";
 import { normalizeMasterText, uppercaseMasterName } from "@/lib/master-normalization";
@@ -28,7 +28,7 @@ type AppliedDiscount = {
   value: number;
   amount_cop: number;
 };
-type CatalogTab = "pizzas" | "products" | "combos" | "wings" | "lasagnas";
+type CatalogTab = "pizzas" | "products" | "combos" | "wings" | "lasagnas" | "payments";
 type DirectFundsOrigin = "cash_session" | "external";
 type PizzaStep = "size" | "type" | "half" | "summary";
 type PizzaMode = "whole" | "half";
@@ -350,6 +350,7 @@ export type ProductViewSettings = {
   showPizzaCategory: boolean;
   showPizzaPrice: boolean;
   showPrintPreview: boolean;
+  cashViewMode: "floating" | "section";
 };
 
 const defaultPrintSelection: PaymentPrintSelection = { kitchen: false, receipt: false };
@@ -548,8 +549,7 @@ function additionLabel(addition: CartAddition) {
   return addition.scope_label ? `+ ${addition.name} x${addition.quantity} (${addition.scope_label})` : `+ ${addition.name} x${addition.quantity}`;
 }
 
-function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments }: { orderTables: PosOrderTableOption[]; paidTodayPayments: PosPendingPayment[]; pendingPayments: PosPendingPayment[] }) {
-  const [isOpen, setIsOpen] = useState(false);
+function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments, isOpen, onClose, displayMode, isSectionActive }: { orderTables: PosOrderTableOption[]; paidTodayPayments: PosPendingPayment[]; pendingPayments: PosPendingPayment[]; isOpen: boolean; onClose: () => void; displayMode: ProductViewSettings["cashViewMode"]; isSectionActive: boolean }) {
   const [expandedOrderIds, setExpandedOrderIds] = useState<Set<string>>(() => new Set());
   const [isPendingSectionOpen, setIsPendingSectionOpen] = useState(true);
   const [isPaidSectionOpen, setIsPaidSectionOpen] = useState(true);
@@ -586,17 +586,19 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
   const mixedCashReceivedValue = Number(mixedCashReceived || 0);
   const mixedChange = Math.max(0, mixedCashReceivedValue - mixedCashValue);
   const orderTime = (value: string) => new Intl.DateTimeFormat("es-CO", { hour: "numeric", minute: "2-digit", timeZone: "America/Bogota" }).format(new Date(value));
+  const allPaymentOrders = [...pendingPayments, ...paidTodayPayments];
+  const areAllOrdersExpanded = allPaymentOrders.length > 0 && allPaymentOrders.every((order) => expandedOrderIds.has(order.id));
 
   useEffect(() => {
     if (state.status !== "success") return;
     const timeout = window.setTimeout(() => {
       setSelected(null);
-      setIsOpen(false);
+      onClose();
       setCashDecisionOpen(false);
       router.refresh();
     }, 0);
     return () => window.clearTimeout(timeout);
-  }, [router, state.status]);
+  }, [onClose, router, state.status]);
 
   useEffect(() => {
     if (tableState.status !== "success") return;
@@ -648,6 +650,10 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
       else next.add(orderId);
       return next;
     });
+  }
+
+  function toggleAllOrderItems() {
+    setExpandedOrderIds(areAllOrdersExpanded ? new Set() : new Set(allPaymentOrders.map((order) => order.id)));
   }
 
   function orderItemsToggle(order: PosPendingPayment) {
@@ -729,20 +735,15 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
   }
 
   return (
-    <div className="pos-pending-payments">
-      <button aria-expanded={isOpen} aria-label={`Cobros pendientes: ${pendingPayments.length}`} className="pos-pending-payments-trigger" onClick={() => setIsOpen((open) => !open)} title="Cobros pendientes" type="button">
-        <HandCoins size={18} />
-        {pendingPayments.length > 0 ? <span>{pendingPayments.length}</span> : null}
-      </button>
-      {isOpen ? (
-        <section className="pos-pending-payments-panel" aria-label="Cobros del día">
-          <header><strong>Cobros del día</strong><button aria-label="Cerrar cobros del día" className="icon-button" onClick={() => setIsOpen(false)} type="button"><X size={15} /></button></header>
+    <div className={`pos-pending-payments${displayMode === "section" ? " pos-pending-payments-inline" : ""}`}>
+      {(displayMode === "section" ? isSectionActive : isOpen) ? (
+        <section className={`pos-pending-payments-panel${displayMode === "section" ? " pos-pending-payments-panel-section" : ""}`} aria-label="Cobros del día">
+          <header className="pos-payment-panel-heading"><Store aria-hidden="true" size={21} /><div><strong>Cobros del día</strong><span>Pedidos cobrados y por cobrar del día</span></div><button aria-label={areAllOrdersExpanded ? "Contraer todos los pedidos" : "Expandir todos los pedidos"} className="icon-button pos-payment-panel-expand" disabled={allPaymentOrders.length === 0} onClick={toggleAllOrderItems} title={areAllOrdersExpanded ? "Contraer todos los pedidos" : "Expandir todos los pedidos"} type="button">{areAllOrdersExpanded ? <ChevronsDownUp size={16} /> : <ChevronsUpDown size={16} />}</button>{displayMode === "floating" ? <button aria-label="Cerrar cobros del día" className="icon-button" onClick={onClose} type="button"><X size={15} /></button> : null}</header>
           {deferredCashMessage ? <p className="form-status success" role="status">{deferredCashMessage}</p> : null}
           <section className="pos-payment-order-section" aria-labelledby="pending-payments-title">
             <button aria-expanded={isPendingSectionOpen} className="pos-payment-order-section-title" onClick={() => setIsPendingSectionOpen((open) => !open)} type="button"><span className="pos-payment-order-section-label"><ChevronRight size={15} /><strong id="pending-payments-title">Pendientes</strong></span><span className="pos-payment-order-section-count">{pendingPayments.length} {pendingPayments.length === 1 ? "pedido" : "pedidos"}</span><b className="pos-payment-order-section-total">{formatCop(pendingTotal)}</b></button>
-            {isPendingSectionOpen && (pendingPayments.length === 0 ? <p className="empty-state">No hay cobros pendientes.</p> : (
+            {isPendingSectionOpen && (pendingPayments.length === 0 ? <div className="pos-payment-empty-state pending"><Coins aria-hidden="true" size={27} /><strong>No hay cobros pendientes</strong><span>Los pedidos por cobrar aparecerán aquí.</span></div> : (
               <div className="pos-pending-payments-list">
-                <div className="pos-payment-table-head" aria-hidden="true"><span className="order">Pedido</span><span className="party">Modalidad / mesa</span><span className="total">Total</span><span className="actions">Acc.</span></div>
                 {pendingPayments.map((order) => (
                   <article className={expandedOrderIds.has(order.id) ? "pending expanded" : "pending"} key={order.id}>
                     {orderItemsToggle(order)}
@@ -762,9 +763,8 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
           </section>
           <section className="pos-payment-order-section" aria-labelledby="paid-payments-title">
             <button aria-expanded={isPaidSectionOpen} className="pos-payment-order-section-title paid" onClick={() => setIsPaidSectionOpen((open) => !open)} type="button"><span className="pos-payment-order-section-label"><ChevronRight size={15} /><strong id="paid-payments-title">Cobrados hoy</strong></span><span className="pos-payment-order-section-count">{paidTodayPayments.length} {paidTodayPayments.length === 1 ? "pedido" : "pedidos"}</span><b className="pos-payment-order-section-total">{formatCop(paidTodayTotal)}</b></button>
-            {isPaidSectionOpen && (paidTodayPayments.length === 0 ? <p className="empty-state">No hay cobros registrados hoy.</p> : (
+            {isPaidSectionOpen && (paidTodayPayments.length === 0 ? <div className="pos-payment-empty-state paid"><Coins aria-hidden="true" size={27} /><strong>No hay cobros registrados hoy</strong><span>Los pedidos cobrados se mostrarán aquí.</span></div> : (
               <div className="pos-pending-payments-list paid">
-                <div className="pos-payment-table-head" aria-hidden="true"><span className="order">Pedido</span><span className="party">Modalidad / mesa</span><span className="total">Total</span><span className="actions">P/E</span></div>
                 {paidTodayPayments.map((order) => (
                   <article className={`${order.dispatch_status === "delivered" ? "dispatch-delivered" : "dispatch-pending"}${expandedOrderIds.has(order.id) ? " expanded" : ""}`} key={order.id}>
                     {orderItemsToggle(order)}
@@ -905,6 +905,7 @@ export function PosOrderWorkspace({
   const [productViewSettings, setProductViewSettings] = useState<ProductViewSettings>(initialProductViewSettings);
   const [productViewSettingsNotice, setProductViewSettingsNotice] = useState("");
   const [productSettingsOpen, setProductSettingsOpen] = useState(false);
+  const [pendingPaymentsOpen, setPendingPaymentsOpen] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [directSaleOpen, setDirectSaleOpen] = useState(false);
   const [directSaleDraft, setDirectSaleDraft] = useState<DirectSaleDraft>(emptyDirectSaleDraft);
@@ -1085,6 +1086,10 @@ export function PosOrderWorkspace({
 
   function updateProductViewSettings(next: ProductViewSettings) {
     const saveVersion = ++productViewSettingsSaveVersionRef.current;
+    if (next.cashViewMode !== productViewSettings.cashViewMode) {
+      setPendingPaymentsOpen(false);
+      if (next.cashViewMode === "floating" && tab === "payments") setTab("pizzas");
+    }
     if (!next.showSearch) setQuery("");
     setProductViewSettings(next);
     setProductViewSettingsNotice("Guardando en tu cuenta...");
@@ -1212,6 +1217,13 @@ export function PosOrderWorkspace({
 
   useEffect(() => {
     if (state.status !== "error") return;
+    if (state.confirmationOutcomeUnknown) {
+      // Do not re-open the payment confirmation or allow a duplicate submit until
+      // the operator has checked whether the server committed the order.
+      cashSubmitLockRef.current = true;
+      submittedPaymentMethodRef.current = null;
+      return;
+    }
 
     const submittedPaymentMethod = submittedPaymentMethodRef.current;
     submittedPaymentMethodRef.current = null;
@@ -1440,6 +1452,7 @@ export function PosOrderWorkspace({
   const didiMessengerCollection = orderChannel === "didi" && didiCollectionParty === "business";
   const usesQuotedPricing = Boolean(platformPayment) || didiMessengerCollection;
   const isPendingPayment = paymentMethod === "pending";
+  const isEditingUnpaidOrder = Boolean(editingOrder && !editingOrder.isPaid);
   const didiSetting = platformPaymentSettings.find((setting) => setting.platform === "didi") ?? null;
   const didiTuNegocioChargeSetting = orderChannel === "didi" && didiService === "didi_tu_negocio" ? didiSetting : null;
   const platformPaymentSetting = platformPayment === "didi" && didiService === "didi_tu_negocio" && didiSetting
@@ -2242,7 +2255,7 @@ export function PosOrderWorkspace({
   }
 
   function handleOrderSubmit(event: FormEvent<HTMLFormElement>) {
-    if (cashSubmitLockRef.current) return;
+    if (cashSubmitLockRef.current || state.confirmationOutcomeUnknown) return;
     if (cart.length === 0 || hasInvalidSaleProductPrice || hasInvalidDirectSale || hasInvalidPlatformPricing || directSalesOnPlatform) return;
     if (editingOrder && editSubmissionConfirmedRef.current) {
         editSubmissionConfirmedRef.current = false;
@@ -2282,7 +2295,7 @@ export function PosOrderWorkspace({
   }
 
   function confirmNonCashPayment() {
-    if (cashSubmitLockRef.current) return;
+    if (cashSubmitLockRef.current || state.confirmationOutcomeUnknown) return;
     cashSubmitLockRef.current = true;
     submittedPaymentMethodRef.current = paymentMethod;
     setPaymentConfirmed(true);
@@ -2292,7 +2305,7 @@ export function PosOrderWorkspace({
   }
   function confirmCashPayment(received: number) {
     if (received < cashPaymentTotal) return;
-    if (cashSubmitLockRef.current) return;
+    if (cashSubmitLockRef.current || state.confirmationOutcomeUnknown) return;
     cashSubmitLockRef.current = true;
     submittedPaymentMethodRef.current = "cash";
     flushSync(() => {
@@ -2396,23 +2409,23 @@ export function PosOrderWorkspace({
           <div className={`pos-catalog-toolbar${productViewSettings.showSearch ? "" : " pos-catalog-toolbar-search-hidden"}`}>
             <div className="pos-tabs">
               <button aria-label="Pizzas" className={`pos-icon-tab${tab === "pizzas" ? " active" : ""}`} onClick={() => setTab("pizzas")} title="Pizzas" type="button"><Pizza size={18} /></button>
-              <button aria-label="Bebidas y productos" className={`pos-icon-tab${tab === "products" ? " active" : ""}`} onClick={() => setTab("products")} title="Bebidas y productos"><CupSoda size={18} /></button>
-              <button aria-label="Combos" className={`pos-icon-tab pos-combo-icon-tab${tab === "combos" ? " active" : ""}`} onClick={() => setTab("combos")} title="Combos"><span aria-hidden="true" className="pos-combo-tab-icons"><Pizza size={15} /><CupSoda size={15} /></span></button>
+              <button aria-label="Bebidas y productos" className={`pos-icon-tab${tab === "products" ? " active" : ""}`} onClick={() => setTab("products")} title="Bebidas y productos" type="button"><CupSoda size={18} /></button>
+              <button aria-label="Combos" className={`pos-icon-tab pos-combo-icon-tab${tab === "combos" ? " active" : ""}`} onClick={() => setTab("combos")} title="Combos" type="button"><span aria-hidden="true" className="pos-combo-tab-icons"><Pizza size={15} /><CupSoda size={15} /></span></button>
               <button aria-label="Alitas" className={`pos-icon-tab${tab === "wings" ? " active" : ""}`} onClick={() => setTab("wings")} title="Alitas" type="button"><Drumstick size={18} /></button>
               <button aria-label="Lasañas" className={`pos-icon-tab${tab === "lasagnas" ? " active" : ""}`} onClick={() => setTab("lasagnas")} title="Lasañas" type="button"><Sandwich size={18} /></button>
               <button className="pos-direct-sale-button" onClick={() => setDirectSaleOpen(true)} type="button"><PackagePlus size={16} /> Libre</button>
-              <PendingPaymentsButton orderTables={orderTables} paidTodayPayments={paidTodayPayments} pendingPayments={pendingPayments} />
+              <button aria-expanded={productViewSettings.cashViewMode === "section" ? tab === "payments" : pendingPaymentsOpen} aria-label={`Cobros del día: ${pendingPayments.length} pendientes`} className={`pos-pending-payments-trigger${productViewSettings.cashViewMode === "section" && tab === "payments" ? " active" : ""}`} onClick={() => productViewSettings.cashViewMode === "section" ? setTab("payments") : setPendingPaymentsOpen((open) => !open)} title="Cobros del día" type="button"><HandCoins size={18} />{pendingPayments.length > 0 ? <span>{pendingPayments.length}</span> : null}</button>
               <button
-                aria-label="Configurar vista de productos"
+                aria-label="Configuración de caja"
                 className="pos-products-settings-button"
                 onClick={() => setProductSettingsOpen(true)}
-                title="Configurar vista de productos"
+                title="Configuración de caja"
                 type="button"
               >
                 <Settings size={17} />
               </button>
             </div>
-            {productViewSettings.showSearch ? <label className="pos-search">
+            {productViewSettings.showSearch && tab !== "payments" ? <label className="pos-search">
               <Search size={18} />
               <input
                 list={tab === "pizzas" ? "pos-pizza-suggestions" : tab === "products" ? "pos-product-suggestions" : tab === "combos" ? "pos-combo-suggestions" : tab === "wings" ? "pos-wing-suggestions" : "pos-lasagna-suggestions"}
@@ -2438,6 +2451,8 @@ export function PosOrderWorkspace({
             </datalist>
           </div>
 
+          <PendingPaymentsButton displayMode={productViewSettings.cashViewMode} isOpen={pendingPaymentsOpen} isSectionActive={tab === "payments"} onClose={() => setPendingPaymentsOpen(false)} orderTables={orderTables} paidTodayPayments={paidTodayPayments} pendingPayments={pendingPayments} />
+
           <button
             aria-expanded={mobileCartOpen}
             className={["pos-mobile-cart-trigger", mobileCartOpen ? "open" : ""].filter(Boolean).join(" ")}
@@ -2449,7 +2464,7 @@ export function PosOrderWorkspace({
             <strong>{cart.length}</strong>
           </button>
 
-          <div className={`pos-product-grid pos-card-scale-${activeCardScale}`}>
+          {tab !== "payments" ? <div className={`pos-product-grid pos-card-scale-${activeCardScale}`}>
             {tab === "pizzas"
               ? filteredPizzas.map((pizza) => (
                   <button
@@ -2506,9 +2521,9 @@ export function PosOrderWorkspace({
                   </button>
                 ))}
             {(tab === "pizzas" ? filteredPizzas.length : tab === "products" ? filteredProducts.length : tab === "combos" ? filteredCombos.length : tab === "wings" ? filteredWings.length : filteredLasagnas.length) === 0 ? <p className="empty-state">Sin resultados.</p> : null}
-          </div>
+          </div> : null}
           {stockNotice ? <p className="form-status error">{stockNotice}</p> : null}
-          {(tab === "pizzas" ? filteredPizzas.length : tab === "products" ? filteredProducts.length : tab === "combos" ? filteredCombos.length : tab === "wings" ? filteredWings.length : filteredLasagnas.length) > 0 ? (
+          {tab !== "payments" && (tab === "pizzas" ? filteredPizzas.length : tab === "products" ? filteredProducts.length : tab === "combos" ? filteredCombos.length : tab === "wings" ? filteredWings.length : filteredLasagnas.length) > 0 ? (
             <div className="pos-card-size-controls" aria-label={`Tamano de tarjetas de ${tab === "pizzas" ? "pizzas" : tab === "wings" ? "alitas" : tab === "lasagnas" ? "lasañas" : "productos"}`}>
               <button disabled={activeCardScale === minCardScale} onClick={() => updateActiveCardScale(-1)} type="button"><Minus size={18} /></button>
               <span>Tarjetas</span>
@@ -2694,7 +2709,9 @@ export function PosOrderWorkspace({
 
           <fieldset className="pos-payment-fieldset">
             <legend>Forma de pago</legend>
-            <div className="pos-payment-grid">
+            {isEditingUnpaidOrder ? (
+              <p className="form-help">Este pedido seguirá pendiente de cobro. Guarda los cambios y registra el pago desde Cobros del día.</p>
+            ) : <div className="pos-payment-grid">
               {(["cash", "transfer", "mixed", "pending", "rappi", "didi"] as PaymentMethod[]).map((method) => {
                 const Icon = paymentIcon(method);
                 const selected = method === "rappi" ? orderChannel === "rappi" : method === "didi" ? orderChannel === "didi" : orderChannel === "direct" && paymentMethod === method;
@@ -2711,7 +2728,7 @@ export function PosOrderWorkspace({
                   <Icon size={15} /><span>{paymentLabel(method)}</span>
                 </button>;
               })}
-            </div>
+            </div>}
           </fieldset>
           {orderChannel === "didi" ? <section className="pos-didi-service-panel" aria-label="Configuración del servicio DiDi">
             <fieldset><legend>Servicio DiDi</legend><div className="pos-didi-choice-grid"><button aria-pressed={didiService === "didi_standard"} className={didiService === "didi_standard" ? "active" : ""} onClick={() => selectPlatformDelivery("didi", "didi_standard", didiCollectionParty)} type="button"><CheckCircle2 aria-hidden="true" size={15} /><span>DiDi Food</span></button><button aria-pressed={didiService === "didi_tu_negocio"} className={didiService === "didi_tu_negocio" ? "active" : ""} onClick={() => selectPlatformDelivery("didi", "didi_tu_negocio", didiCollectionParty)} type="button"><CheckCircle2 aria-hidden="true" size={15} /><span>DiDi Tu Negocio</span></button></div></fieldset>
@@ -2790,8 +2807,9 @@ export function PosOrderWorkspace({
             </div>
           ) : null}
           {state.status !== "idle" ? (
-            <p className={`form-status ${state.status}`}>
+            <p className={`form-status ${state.status}`} role={state.status === "error" ? "alert" : undefined}>
               {state.status === "success" && state.order ? `Pedido ${state.order.code} confirmado por ${formatCop(state.order.total_cop)}.` : state.message}
+              {state.confirmationOutcomeUnknown ? <> <Link href="/panel/pedidos">Ver listado para verificar</Link></> : null}
             </p>
           ) : null}
           {printNotice ? <p className="form-status error">{printNotice}</p> : null}
@@ -2802,7 +2820,7 @@ export function PosOrderWorkspace({
             {canManageCustomer ? <button className="ghost-button pos-client-action-button" onClick={() => setCustomerModalOpen(true)} type="button">
               {customerName || customerPhone ? "Editar cliente" : "+ Agregar cliente"}
             </button> : null}
-            <SubmitOrderButton disabled={cart.length === 0 || hasInvalidSaleProductPrice || hasInvalidDirectSale || hasInvalidPlatformPricing || directSalesOnPlatform} />
+            <SubmitOrderButton disabled={state.confirmationOutcomeUnknown || cart.length === 0 || hasInvalidSaleProductPrice || hasInvalidDirectSale || hasInvalidPlatformPricing || directSalesOnPlatform} />
           </div>
           <button className="ghost-button pos-inventory-preview-action" disabled={cart.length === 0} onClick={() => void openInventoryPreview()} type="button">
             <PackageSearch size={16} /> Ver consumo de inventario
@@ -3429,7 +3447,7 @@ export function PosOrderWorkspace({
         <div className="modal-backdrop" role="presentation">
           <section aria-label={isPendingPayment ? "Registrar pedido pendiente" : "Confirmar pago"} aria-modal="true" className="modal-panel cash-payment-modal payment-confirmation-modal" role="dialog">
             <header className="modal-header">
-              <div><strong>{isPendingPayment ? "Registrar pedido pendiente" : "Confirmar pago"}</strong><span>{isPendingPayment ? "El pedido quedará pendiente de cobro." : "Verifica el pago antes de registrar el pedido."}</span></div>
+              <div><strong>{isPendingPayment ? editingOrder ? "Guardar cambios pendientes" : "Registrar pedido pendiente" : "Confirmar pago"}</strong><span>{isPendingPayment ? editingOrder ? "Se actualizará el pedido y seguirá pendiente de cobro." : "El pedido quedará pendiente de cobro." : "Verifica el pago antes de registrar el pedido."}</span></div>
               <button className="icon-button" onClick={closePaymentConfirmModal} title="Cerrar" type="button"><X size={18} /></button>
             </header>
             <div className="payment-confirmation-body">
@@ -3452,7 +3470,7 @@ export function PosOrderWorkspace({
                 <PaymentPrintSelector onChange={setPrintSelection} value={printSelection} />
                 <button className="ghost-button" onClick={closePaymentConfirmModal} type="button">Cancelar</button>
               </div>
-              <button className="positive-button" disabled={paymentSubmitting || (paymentMethod === "mixed" && !isPendingPayment && !mixedPaymentValid)} onClick={confirmNonCashPayment} type="button">{paymentSubmitting ? "Registrando..." : isPendingPayment ? "Registrar pedido pendiente" : "Registrar pago"}</button>
+              <button className="positive-button" disabled={paymentSubmitting || (paymentMethod === "mixed" && !isPendingPayment && !mixedPaymentValid)} onClick={confirmNonCashPayment} type="button">{paymentSubmitting ? "Guardando..." : isPendingPayment ? editingOrder ? "Guardar cambios" : "Registrar pedido pendiente" : "Registrar pago"}</button>
             </footer>
           </section>
         </div>
@@ -3959,7 +3977,7 @@ function ProductViewSettingsModal({
   settings: ProductViewSettings;
   syncNotice: string;
 }) {
-  type SettingsTab = "products" | "pizzas" | "interface" | "printing" | "photos";
+  type SettingsTab = "products" | "pizzas" | "interface" | "printing" | "cobros" | "photos";
   const [activeTab, setActiveTab] = useState<SettingsTab>("products");
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     if (typeof window === "undefined") return "dark";
@@ -3973,6 +3991,10 @@ function ProductViewSettingsModal({
     onChange({ ...settings, [key]: value });
   }
 
+  function updateCashViewMode(value: ProductViewSettings["cashViewMode"]) {
+    onChange({ ...settings, cashViewMode: value });
+  }
+
   function updateTheme(nextTheme: "dark" | "light") {
     setTheme(nextTheme);
     document.documentElement.dataset.theme = nextTheme;
@@ -3984,15 +4006,16 @@ function ProductViewSettingsModal({
     { id: "pizzas", label: "Pizzas", icon: Star },
     { id: "interface", label: "Interfaz", icon: Settings },
     { id: "printing", label: "Impresión", icon: Printer },
+    { id: "cobros", label: "Cobros", icon: HandCoins },
     ...(canEditPizzaPhotos ? [{ id: "photos" as SettingsTab, label: "Fotos", icon: Pizza }] : [])
   ];
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section aria-label="Configuración de productos" aria-modal="true" className="modal-panel compact-modal pos-products-settings-modal" role="dialog" onMouseDown={(event) => event.stopPropagation()}>
+      <section aria-label="Configuración de caja" aria-modal="true" className="modal-panel compact-modal pos-products-settings-modal" role="dialog" onMouseDown={(event) => event.stopPropagation()}>
         <header className="modal-header">
           <div>
-            <strong>Configuración de productos</strong>
+            <strong>Configuración de caja</strong>
             <span>Preferencias guardadas en tu cuenta.</span>
           </div>
           <button className="icon-button" onClick={onClose} title="Cerrar" type="button"><X size={18} /></button>
@@ -4075,6 +4098,22 @@ function ProductViewSettingsModal({
             </div>
             <small className="pos-view-settings-help">Al desactivarla, la comanda y el ticket seleccionados se enviarán directamente a impresión.</small>
             <PosBluetoothPrinterPreference />
+          </section> : null}
+          {activeTab === "cobros" ? <section className="pos-view-settings-group" aria-labelledby="cash-view-settings">
+            <div className="pos-view-settings-heading">
+              <HandCoins aria-hidden="true" size={17} />
+              <div><strong id="cash-view-settings">Cobros</strong><span>Elige cómo consultar los cobros del día desde Crear pedido.</span></div>
+            </div>
+            <div className="pos-view-settings-options pos-cash-view-options">
+              <label>
+                <input checked={settings.cashViewMode === "floating"} name="cash-view-mode" onChange={() => updateCashViewMode("floating")} type="radio" />
+                <span><strong>Panel flotante</strong><small>Abre Cobros de hoy sobre el pedido.</small></span>
+              </label>
+              <label>
+                <input checked={settings.cashViewMode === "section"} name="cash-view-mode" onChange={() => updateCashViewMode("section")} type="radio" />
+                <span><strong>Por sección</strong><small>Muestra Cobros de hoy dentro del catálogo.</small></span>
+              </label>
+            </div>
           </section> : null}
           {activeTab === "photos" && canEditPizzaPhotos ? <PosPizzaImageSettings pizzas={pizzas} /> : null}
           {syncNotice ? <small className={syncNotice.startsWith("Guardado") || syncNotice.startsWith("Guardando") ? "success" : "error"}>{syncNotice}</small> : null}

@@ -90,16 +90,21 @@ export async function loadShiftSales(supabase: SupabaseServerClient, periodStart
       .order("created_at", { ascending: true }),
     supabase
       .from("pos_order_payments")
-      .select("order_id, created_at")
+      .select("order_id, method, amount_cop, created_at")
       .gte("created_at", periodStart)
   ]);
   if (ordersResult.error) throw new Error(ordersResult.error.message);
   if (paymentsResult.error) throw new Error(paymentsResult.error.message);
 
   const paymentTimes = new Map<string, string>();
+  const paymentAmounts = new Map<string, { cash: number; transfer: number }>();
   for (const payment of paymentsResult.data ?? []) {
     const current = paymentTimes.get(payment.order_id);
     if (!current || payment.created_at > current) paymentTimes.set(payment.order_id, payment.created_at);
+    const amounts = paymentAmounts.get(payment.order_id) ?? { cash: 0, transfer: 0 };
+    if (payment.method === "cash") amounts.cash += Number(payment.amount_cop ?? 0);
+    if (payment.method === "transfer" || payment.method === "card") amounts.transfer += Number(payment.amount_cop ?? 0);
+    paymentAmounts.set(payment.order_id, amounts);
   }
 
   const existingIds = new Set((ordersResult.data ?? []).map((sale) => sale.id));
@@ -121,6 +126,8 @@ export async function loadShiftSales(supabase: SupabaseServerClient, periodStart
     kind: sale.kind,
     payment_method: sale.payment_method,
     total_cop: Number(sale.total_cop ?? 0),
+    cash_paid_cop: paymentAmounts.get(sale.id)?.cash ?? 0,
+    transfer_paid_cop: paymentAmounts.get(sale.id)?.transfer ?? 0,
     created_at: paymentTimes.get(sale.id) ?? sale.created_at,
     items: (sale.pos_order_items ?? []).map((item) => ({
       id: item.id,

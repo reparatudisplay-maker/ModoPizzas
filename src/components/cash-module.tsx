@@ -72,6 +72,8 @@ export type ShiftSaleRow = {
   kind: string;
   payment_method: string;
   total_cop: number;
+  cash_paid_cop: number;
+  transfer_paid_cop: number;
   created_at: string;
   items: Array<{
     id: string;
@@ -288,8 +290,8 @@ export function CashClosingModule({
   const [closeModal, setCloseModal] = useState(false);
   const expected = expectedCash(openSession, movements);
   const salesByMethod = {
-    cash: sales.filter((sale) => sale.payment_method === "cash"),
-    transfer: sales.filter((sale) => sale.payment_method === "transfer"),
+    cash: sales.filter((sale) => sale.payment_method === "cash" || (sale.payment_method === "mixed" && sale.cash_paid_cop > 0)),
+    transfer: sales.filter((sale) => sale.payment_method === "transfer" || (sale.payment_method === "mixed" && sale.transfer_paid_cop > 0)),
     mixed: sales.filter((sale) => sale.payment_method === "mixed"),
     pending: sales.filter((sale) => sale.payment_method === "pending"),
     rappi: sales.filter((sale) => sale.payment_method === "rappi"),
@@ -323,9 +325,9 @@ export function CashClosingModule({
             </div>
             <div className="cash-close-card">
               <h3>Ventas del turno</h3>
-              <SalesGroup label="Efectivo" sales={salesByMethod.cash} />
-              <SalesGroup label="Transferencias" sales={salesByMethod.transfer} />
-              <SalesGroup label="Mixto" sales={salesByMethod.mixed} />
+              <SalesGroup amountForSale={(sale) => sale.payment_method === "mixed" ? sale.cash_paid_cop : sale.total_cop} label="Efectivo" sales={salesByMethod.cash} />
+              <SalesGroup amountForSale={(sale) => sale.payment_method === "mixed" ? sale.transfer_paid_cop : sale.total_cop} label="Transferencias" sales={salesByMethod.transfer} />
+              <SalesGroup label="Mixto · informativo" sales={salesByMethod.mixed} />
               <SalesGroup label="Pendiente" sales={salesByMethod.pending} />
               <PlatformReceivablesGroup label="Rappi · liquidación" platform="rappi" receivables={platformReceivables} sales={salesByMethod.rappi} />
               <PlatformReceivablesGroup label="DiDi · liquidación" platform="didi" receivables={platformReceivables} sales={salesByMethod.didi} />
@@ -402,10 +404,10 @@ function CashMovementGroup({ label, movements, kind, negative = false }: { label
   return <CashGroup label={label} negative={negative} rows={rows} total={groupTotal(movements, kind)} />;
 }
 
-function SalesGroup({ label, sales }: { label: string; sales: ShiftSaleRow[] }) {
+function SalesGroup({ label, sales, amountForSale = (sale) => sale.total_cop }: { label: string; sales: ShiftSaleRow[]; amountForSale?: (sale: ShiftSaleRow) => number }) {
   const [open, setOpen] = useState(false);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Set<string>>(() => new Set());
-  const total = sales.reduce((sum, sale) => sum + sale.total_cop, 0);
+  const total = sales.reduce((sum, sale) => sum + amountForSale(sale), 0);
   const toggleOrder = (orderId: string) => setExpandedOrderIds((current) => {
     const next = new Set(current);
     if (next.has(orderId)) next.delete(orderId);
@@ -430,10 +432,11 @@ function SalesGroup({ label, sales }: { label: string; sales: ShiftSaleRow[] }) 
                     {expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                   </button>
                   <span>{sale.code} · {formatHour(sale.created_at)} · {orderKindLabels[sale.kind] ?? sale.kind}</span>
-                  <strong>{formatCop(sale.total_cop)}</strong>
+                  <strong>{formatCop(amountForSale(sale))}</strong>
                 </div>
                 {expanded ? (
                   <div className="cash-sale-detail">
+                    {sale.payment_method === "mixed" ? <div><span>Pago mixto · efectivo {formatCop(sale.cash_paid_cop)} · transferencia {formatCop(sale.transfer_paid_cop)}</span><strong>{formatCop(sale.total_cop)}</strong></div> : null}
                     {sale.items.length > 0 ? sale.items.map((item) => (
                       <div key={item.id}>
                         <span>{item.quantity}× {item.product_name_snapshot}</span>

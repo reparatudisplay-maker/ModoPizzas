@@ -37,6 +37,7 @@ export type PrintTemplate = {
 export const kitchenFieldLabels: Record<string, string> = {
   kitchen_header: "Encabezado de comanda",
   kitchen_order: "Pedido, fecha, hora y tipo",
+  kitchen_order_observation: "Observación del pedido",
   kitchen_pizzas: "Pizzas, tamaños y sabores",
   kitchen_delivery: "Productos para entregar",
   kitchen_summary: "Resumen operativo"
@@ -60,7 +61,8 @@ const kitchenElements: PrintTemplateElement[] = [
   { id: "kitchen-order", type: "field", field: "kitchen_order", visible: true, align: "left", font_size: "normal", bold: false, italic: false, underline: false, spacing_after: 1 },
   { id: "kitchen-pizzas", type: "field", field: "kitchen_pizzas", visible: true, align: "left", font_size: "normal", bold: false, italic: false, underline: false, spacing_after: 1, part_styles: { title: { ...kitchenTitleStyle }, label: { ...kitchenLabelStyle }, value: { ...kitchenValueStyle } } },
   { id: "kitchen-delivery", type: "field", field: "kitchen_delivery", visible: true, align: "left", font_size: "normal", bold: false, italic: false, underline: false, spacing_after: 1, part_styles: { title: { ...kitchenTitleStyle }, value: { ...kitchenValueStyle } } },
-  { id: "kitchen-summary", type: "field", field: "kitchen_summary", visible: true, align: "left", font_size: "small", bold: false, italic: false, underline: false, spacing_after: 0, part_styles: { title: { ...kitchenTitleStyle }, label: { ...kitchenLabelStyle }, value: { ...kitchenValueStyle } } }
+  { id: "kitchen-summary", type: "field", field: "kitchen_summary", visible: true, align: "left", font_size: "small", bold: false, italic: false, underline: false, spacing_after: 0, part_styles: { title: { ...kitchenTitleStyle }, label: { ...kitchenLabelStyle }, value: { ...kitchenValueStyle } } },
+  { id: "kitchen-order-observation", type: "field", field: "kitchen_order_observation", visible: true, align: "left", font_size: "normal", bold: false, italic: false, underline: false, spacing_after: 1, part_styles: { title: { ...kitchenTitleStyle }, value: { ...kitchenValueStyle } } }
 ];
 
 const receiptElements: PrintTemplateElement[] = [
@@ -137,9 +139,19 @@ export function printTemplatePartStyle(element: PrintTemplateElement, part: Prin
 
 export function normalizePrintTemplate(kind: PrintTemplateKind, value: Partial<PrintTemplate> | null | undefined): PrintTemplate {
   const fallback = defaultPrintTemplate(kind);
-  const elements = Array.isArray(value?.elements) && value.elements.every(isElement)
+  let elements = Array.isArray(value?.elements) && value.elements.every(isElement)
     ? value.elements.map(normalizeElement)
     : fallback.elements;
+  if (kind === "kitchen") {
+    const observationIndex = elements.findIndex((element) => element.type === "field" && element.field === "kitchen_order_observation");
+    const observation = observationIndex >= 0
+      ? elements[observationIndex]
+      : fallback.elements.find((element) => element.type === "field" && element.field === "kitchen_order_observation");
+    if (observation) {
+      elements = elements.filter((_, index) => index !== observationIndex);
+      elements.push({ ...observation, part_styles: observation.part_styles ? { ...observation.part_styles } : undefined });
+    }
+  }
   return {
     kind,
     elements: elements.length > 0 ? elements : fallback.elements,

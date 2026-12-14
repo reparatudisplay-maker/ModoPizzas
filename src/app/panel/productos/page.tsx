@@ -3,6 +3,7 @@ import Image from "next/image";
 import { Eye, Pencil, X } from "lucide-react";
 import { PanelShell } from "@/components/panel-shell";
 import { ProductDeleteButton, ProductModal, type InventoryProduct, type ItemKind } from "@/components/product-form";
+import { CommercialCodesManager, type CommercialCode, type CommercialReference } from "@/components/commercial-codes-manager";
 import { requirePanelAccess } from "@/lib/panel-auth";
 import { createServerSupabaseClient } from "@/lib/supabase-server";
 
@@ -59,6 +60,7 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
   const { q = "", edit = "", item: selectedItemId = "", limit = "15", brand = "", category = "", kind = "" } = await searchParams;
   const supabase = await createServerSupabaseClient();
   const { user, roleNames, moduleKeys } = await requirePanelAccess(supabase, "maestros");
+  const { data: canManageCodes } = await supabase.rpc("current_user_has_permission", { p_permission_code: "productos.edit" });
 
   let itemsQuery = supabase
     .from("inventory_items")
@@ -83,6 +85,10 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
     itemsQuery,
     supabase.from("product_categories").select("id, name, is_active").eq("is_active", true).order("name"),
     supabase.from("brands").select("id, name, is_active").eq("is_active", true).order("name")
+  ]);
+  const [referencesResult, commercialCodesResult] = await Promise.all([
+    supabase.from("inventory_items").select("id, name, sku, unit, item_kind, presentation_quantity, presentation_unit, is_active").order("name"),
+    supabase.from("inventory_item_commercial_codes").select("id, code, symbology, inventory_item_id, inventory_items!inner(id, name, sku, unit, item_kind, presentation_quantity, presentation_unit, is_active)").order("code")
   ]);
   const error = itemsResult.error ?? categoriesResult.error ?? brandsResult.error;
   const categories = (categoriesResult.data ?? []) as ProductCategory[];
@@ -155,11 +161,11 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
       userEmail={user.email ?? "usuario"}
     >
       {error ? <p className="alert">{error.message}</p> : null}
-      <section className="form-panel">
-        <div className="section-title-row inventory-toolbar-row">
+      <section className="form-panel product-master-panel">
+        <div className="section-title-row inventory-toolbar-row product-master-title-row">
           <h2>Listado de productos</h2>
-          <div className="purchase-toolbar">
-            <form className="table-filters">
+          <div className="purchase-toolbar product-master-toolbar">
+            <form className="table-filters product-master-filters">
               <input autoComplete="off" defaultValue={q} list="product-search-options" name="q" placeholder="Buscar producto" />
               <select defaultValue={limit} name="limit" title="Cantidad de registros">
                 <option value="15">Ultimos 15</option>
@@ -310,6 +316,12 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
           </div>
         </section>
       ) : null}
+      <CommercialCodesManager
+        initialCodes={(commercialCodesResult.data ?? []) as unknown as CommercialCode[]}
+        canManage={Boolean(canManageCodes)}
+        migrationReady={!commercialCodesResult.error}
+        references={(referencesResult.data ?? []) as unknown as CommercialReference[]}
+      />
     </PanelShell>
   );
 }
