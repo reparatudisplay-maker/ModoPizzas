@@ -1,7 +1,8 @@
 "use client";
 
 import Image from "next/image";
-import { useActionState, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useActionState, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { useFormStatus } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Camera, ChevronDown, Plus, Search, Trash2, Upload, X, ZoomIn } from "lucide-react";
@@ -72,13 +73,59 @@ function LookupSelect({ label, name, options, value, emptyLabel, onChange }: { l
   return <div className="field"><label>{label}</label><select name={name} onChange={(event) => onChange(event.target.value)} value={value}><option value="">{emptyLabel}</option>{options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select></div>;
 }
 
+function AutocompleteResultsPortal({ anchorRef, open, onClose, children }: { anchorRef: RefObject<HTMLDivElement | null>; open: boolean; onClose: () => void; children: ReactNode }) {
+  const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight: number } | null>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const updatePosition = () => {
+      const anchor = anchorRef.current;
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      const edge = 8;
+      const anchorTop = Math.max(edge, Math.min(rect.top, window.innerHeight - edge));
+      const anchorBottom = Math.max(edge, Math.min(rect.bottom, window.innerHeight - edge));
+      const below = Math.max(0, window.innerHeight - anchorBottom - edge);
+      const above = Math.max(0, anchorTop - edge);
+      const openBelow = below > 0 && (below >= 180 || below >= above);
+      const available = openBelow ? below : above;
+      const width = Math.min(rect.width, window.innerWidth - edge * 2);
+      setPosition({
+        left: Math.max(edge, Math.min(rect.left, window.innerWidth - width - edge)),
+        ...(openBelow ? { top: anchorBottom - 2 } : { bottom: window.innerHeight - anchorTop - 2 }),
+        width,
+        maxHeight: Math.max(48, Math.min(260, available))
+      });
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    const closeFromOutside = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && (anchorRef.current?.contains(target) || resultsRef.current?.contains(target))) return;
+      onClose();
+    };
+    document.addEventListener("pointerdown", closeFromOutside);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+      document.removeEventListener("pointerdown", closeFromOutside);
+    };
+  }, [anchorRef, onClose, open]);
+
+  if (!open || !position || typeof document === "undefined") return null;
+  return createPortal(<div className="autocomplete-results autocomplete-results-portal" ref={resultsRef} style={position} role="listbox">{children}</div>, document.body);
+}
+
 function ProductAutocomplete({ items, selected, onSelect, onScan }: { items: InventoryItem[]; selected?: InventoryItem; onSelect: (item: InventoryItem | null) => void; onScan: () => void }) {
   const [query, setQuery] = useState(selected?.name ?? "");
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const anchorRef = useRef<HTMLDivElement>(null);
   const matches = useMemo(() => { const queryValue = normalSearch(query); return items.filter((item) => !queryValue || normalSearch(`${item.name} ${item.sku ?? ""}`).includes(queryValue)).slice(0, 12); }, [items, query]);
   const choose = (item: InventoryItem) => { onSelect(item); setQuery(item.name); setIsOpen(false); };
-  return <div className="field full product-autocomplete"><label>Producto</label><div className="autocomplete-control"><Search aria-hidden="true" size={17} /><input autoComplete="off" disabled={Boolean(selected)} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); setIsOpen(true); }} onFocus={() => !selected && setIsOpen(true)} onKeyDown={(event) => { if (selected) return; if (event.key === "ArrowDown") { event.preventDefault(); setActiveIndex((current) => Math.min(current + 1, Math.max(matches.length - 1, 0))); } if (event.key === "ArrowUp") { event.preventDefault(); setActiveIndex((current) => Math.max(current - 1, 0)); } if (event.key === "Enter" && matches[activeIndex]) { event.preventDefault(); choose(matches[activeIndex]); } if (event.key === "Escape") setIsOpen(false); }} placeholder="Buscar por nombre o SKU" type="text" value={query} />{selected ? <button aria-label="Limpiar producto" className="icon-button" onClick={() => { onSelect(null); setQuery(""); setIsOpen(true); }} title="Cambiar producto" type="button"><X size={16} /></button> : <ChevronDown aria-hidden="true" size={17} />}<button aria-label="Escanear código de barras o QR" className="icon-button purchase-scan-trigger" onClick={onScan} title="Escanear código de barras o QR" type="button"><Camera size={16} /></button></div>{isOpen && !selected ? <div className="autocomplete-results" role="listbox">{matches.length ? matches.map((item, index) => <button aria-selected={index === activeIndex} className={index === activeIndex ? "active" : ""} key={item.id} onMouseDown={(event) => { event.preventDefault(); choose(item); }} role="option" type="button"><span><strong>{item.name}</strong>{item.sku ? <small>{item.sku}</small> : null}</span><small>{item.item_kind ? kindLabel(item.item_kind) : "Producto"}</small></button>) : <p className="muted">No hay productos que coincidan.</p>}</div> : null}</div>;
+  return <div className="field full product-autocomplete"><label>Producto</label><div className="autocomplete-control" ref={anchorRef}><Search aria-hidden="true" size={17} /><input autoComplete="off" disabled={Boolean(selected)} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); setIsOpen(true); }} onFocus={() => !selected && setIsOpen(true)} onKeyDown={(event) => { if (selected) return; if (event.key === "ArrowDown") { event.preventDefault(); setActiveIndex((current) => Math.min(current + 1, Math.max(matches.length - 1, 0))); } if (event.key === "ArrowUp") { event.preventDefault(); setActiveIndex((current) => Math.max(current - 1, 0)); } if (event.key === "Enter" && matches[activeIndex]) { event.preventDefault(); choose(matches[activeIndex]); } if (event.key === "Escape") setIsOpen(false); }} placeholder="Buscar por nombre o SKU" type="text" value={query} />{selected ? <button aria-label="Limpiar producto" className="icon-button" onClick={() => { onSelect(null); setQuery(""); setIsOpen(true); }} title="Cambiar producto" type="button"><X size={16} /></button> : <ChevronDown aria-hidden="true" size={17} />}<button aria-label="Escanear código de barras o QR" className="icon-button purchase-scan-trigger" onClick={onScan} title="Escanear código de barras o QR" type="button"><Camera size={16} /></button></div><AutocompleteResultsPortal anchorRef={anchorRef} onClose={() => setIsOpen(false)} open={isOpen && !selected}>{matches.length ? matches.map((item, index) => <button aria-selected={index === activeIndex} className={index === activeIndex ? "active" : ""} key={item.id} onPointerDown={(event) => { event.preventDefault(); choose(item); }} role="option" type="button"><span><strong>{item.name}</strong>{item.sku ? <small>{item.sku}</small> : null}</span><small>{item.item_kind ? kindLabel(item.item_kind) : "Producto"}</small></button>) : <p className="muted">No hay productos que coincidan.</p>}</AutocompleteResultsPortal></div>;
 }
 
 function commercialReferenceLabel(item: InventoryItem) {
@@ -92,12 +139,13 @@ function CommercialReferenceAutocomplete({ items, selected, onSelect }: { items:
   const [query, setQuery] = useState(selected ? commercialReferenceLabel(selected) : "");
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const anchorRef = useRef<HTMLDivElement>(null);
   const matches = useMemo(() => {
     const normalized = normalSearch(query);
     return items.filter((item) => !normalized || normalSearch(`${commercialReferenceLabel(item)} ${item.sku ?? ""} ${item.item_kind ?? ""}`).includes(normalized)).slice(0, 12);
   }, [items, query]);
   const choose = (item: InventoryItem) => { onSelect(item); setQuery(commercialReferenceLabel(item)); setOpen(false); };
-  return <div className="field full product-autocomplete purchase-commercial-reference-select"><label>Producto o presentación</label><div className="autocomplete-control"><Search aria-hidden="true" size={16} /><input autoComplete="off" disabled={Boolean(selected)} onChange={(event) => { setQuery(event.target.value); setOpen(true); setActiveIndex(0); }} onFocus={() => !selected && setOpen(true)} onKeyDown={(event) => { if (selected) return; if (event.key === "ArrowDown") { event.preventDefault(); setActiveIndex((current) => Math.min(current + 1, Math.max(matches.length - 1, 0))); } if (event.key === "ArrowUp") { event.preventDefault(); setActiveIndex((current) => Math.max(0, current - 1)); } if (event.key === "Enter" && matches[activeIndex]) { event.preventDefault(); choose(matches[activeIndex]); } if (event.key === "Escape") setOpen(false); }} placeholder="Buscar referencia o presentación" value={query} />{selected ? <button aria-label="Cambiar referencia" className="icon-button" onClick={() => { onSelect(null); setQuery(""); setOpen(true); }} title="Cambiar referencia" type="button"><X size={15} /></button> : <ChevronDown aria-hidden="true" size={16} />}</div>{open && !selected ? <div className="autocomplete-results" role="listbox">{matches.length ? matches.map((item, index) => <button aria-selected={index === activeIndex} className={index === activeIndex ? "active" : ""} key={item.id} onMouseDown={(event) => { event.preventDefault(); choose(item); }} role="option" type="button"><span><strong>{item.name}</strong><small>{commercialReferenceLabel(item).split(" · ")[1]}</small></span><small>{item.item_kind ? kindLabel(item.item_kind) : "Producto"}{item.sku ? ` · ${item.sku}` : ""}</small></button>) : <p className="muted">No hay referencias que coincidan.</p>}</div> : null}</div>;
+  return <div className="field full product-autocomplete purchase-commercial-reference-select"><label>Producto o presentación</label><div className="autocomplete-control" ref={anchorRef}><Search aria-hidden="true" size={16} /><input autoComplete="off" disabled={Boolean(selected)} onChange={(event) => { setQuery(event.target.value); setOpen(true); setActiveIndex(0); }} onFocus={() => !selected && setOpen(true)} onKeyDown={(event) => { if (selected) return; if (event.key === "ArrowDown") { event.preventDefault(); setActiveIndex((current) => Math.min(current + 1, Math.max(matches.length - 1, 0))); } if (event.key === "ArrowUp") { event.preventDefault(); setActiveIndex((current) => Math.max(0, current - 1)); } if (event.key === "Enter" && matches[activeIndex]) { event.preventDefault(); choose(matches[activeIndex]); } if (event.key === "Escape") setOpen(false); }} placeholder="Buscar referencia o presentación" value={query} />{selected ? <button aria-label="Cambiar referencia" className="icon-button" onClick={() => { onSelect(null); setQuery(""); setOpen(true); }} title="Cambiar referencia" type="button"><X size={15} /></button> : <ChevronDown aria-hidden="true" size={16} />}</div><AutocompleteResultsPortal anchorRef={anchorRef} onClose={() => setOpen(false)} open={open && !selected}>{matches.length ? matches.map((item, index) => <button aria-selected={index === activeIndex} className={index === activeIndex ? "active" : ""} key={item.id} onPointerDown={(event) => { event.preventDefault(); choose(item); }} role="option" type="button"><span><strong>{item.name}</strong><small>{commercialReferenceLabel(item).split(" · ")[1]}</small></span><small>{item.item_kind ? kindLabel(item.item_kind) : "Producto"}{item.sku ? ` · ${item.sku}` : ""}</small></button>) : <p className="muted">No hay referencias que coincidan.</p>}</AutocompleteResultsPortal></div>;
 }
 
 function totalQuantity(line: DraftLine) {
@@ -135,12 +183,6 @@ function PurchaseLineEditor({ brands, items, line, index, canRemove, transportAl
   const effectiveCost = merchandiseTotal + transportAllocation;
   const unitsPerPackage = parseDecimal(line.package_content_quantity);
   const baseQuantity = packageMode ? packageCount * unitsPerPackage : parseDecimal(line.quantity);
-  const totalPresentationQuantity = saleProductPackage ? baseQuantity * parseDecimal(line.presentation_quantity) : 0;
-  const presentationReferenceLabel = line.presentation_unit === "ml" || line.presentation_unit === "l"
-    ? "Volumen total de referencia"
-    : line.presentation_unit === "g" || line.presentation_unit === "kg"
-      ? "Peso total de referencia"
-      : "Presentación total de referencia";
   const update = (patch: Partial<DraftLine>) => onChange({ ...line, ...patch });
   const selectProduct = (item: InventoryItem | null) => {
     const presentationUnit = item?.unit === "kg" ? "g" : item?.unit === "l" ? "ml" : item?.unit ?? "unit";
@@ -161,7 +203,7 @@ function PurchaseLineEditor({ brands, items, line, index, canRemove, transportAl
         <LookupSelect emptyLabel="Sin marca" label="Marca" name={`line-brand-${line.key}`} onChange={(brand_id) => update({ brand_id })} options={brands} value={line.brand_id} />
         <div className="field"><label>Vencimiento</label><input onChange={(event) => update({ expiration_date: event.target.value })} type="date" value={line.expiration_date} /></div>
         {totalQuantity(line) || merchandiseTotal > 0 ? <aside className="purchase-line-calculation">
-          {saleProductPackage && baseQuantity ? <><strong>{formatDecimal(packageCount)} {packageCount === 1 ? "paquete" : "paquetes"} × {formatDecimal(unitsPerPackage)} UND = {formatDecimal(baseQuantity)} UND</strong>{line.presentation_quantity ? <span>Presentaci&oacute;n: {formatDecimal(parseDecimal(line.presentation_quantity))} {unitLabel(line.presentation_unit).toLowerCase()} c/u</span> : null}{totalPresentationQuantity > 0 && line.presentation_unit !== "unit" ? <span>{presentationReferenceLabel}: {formatReferenceQuantity(totalPresentationQuantity, line.presentation_unit)}</span> : null}</> : totalQuantity(line) ? <strong>{packageMode ? `${formatDecimal(packageCount)} paquetes × ${formatDecimal(unitsPerPackage)} ${unitLabel(line.presentation_unit)} = ${totalQuantity(line)}` : `Cantidad total: ${totalQuantity(line)}`}</strong> : null}
+          {!saleProductPackage && totalQuantity(line) ? <strong>{packageMode ? `${formatDecimal(packageCount)} paquetes × ${formatDecimal(unitsPerPackage)} ${unitLabel(line.presentation_unit)} = ${totalQuantity(line)}` : `Cantidad total: ${totalQuantity(line)}`}</strong> : null}
           <PurchaseCostSummary baseQuantity={baseQuantity} effectiveCost={effectiveCost} merchandiseTotal={merchandiseTotal} packageCount={packageCount} packageMode={packageMode} transportAllocation={transportAllocation} unit={saleProductPackage ? "unit" : line.presentation_unit} />
           {duplicate ? <p className="purchase-duplicate-warning">Este producto ya está en otra línea. Conserva ambas solo si cambian lote, marca, vencimiento o presentación.</p> : null}
         </aside> : null}

@@ -593,7 +593,7 @@ export function ProductModal({
       </button>
       {isOpen ? (
         <div className="modal-backdrop" role="presentation">
-          <section aria-label={editProduct ? "Editar producto" : "Agregar producto"} aria-modal="true" className="modal-panel purchase-modal" role="dialog">
+          <section aria-label={editProduct ? "Editar producto" : "Agregar producto"} aria-modal="true" className="modal-panel product-modal" role="dialog">
             <header className="modal-header">
               <div>
                 <strong>{editProduct ? "Editar producto" : "Agregar producto"}</strong>

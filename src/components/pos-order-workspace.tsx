@@ -585,7 +585,7 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
   const mixedTransferValue = Number(mixedTransfer || 0);
   const mixedCashReceivedValue = Number(mixedCashReceived || 0);
   const mixedChange = Math.max(0, mixedCashReceivedValue - mixedCashValue);
-  const orderTime = (value: string) => new Intl.DateTimeFormat("es-CO", { hour: "numeric", minute: "2-digit", timeZone: "America/Bogota" }).format(new Date(value));
+  const orderTime = (value: string) => new Intl.DateTimeFormat("es-CO", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "America/Bogota" }).format(new Date(value));
   const allPaymentOrders = [...pendingPayments, ...paidTodayPayments];
   const areAllOrdersExpanded = allPaymentOrders.length > 0 && allPaymentOrders.every((order) => expandedOrderIds.has(order.id));
 
@@ -663,27 +663,19 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
 
   function orderItemsDetail(order: PosPendingPayment) {
     if (!expandedOrderIds.has(order.id)) return null;
-    return <div className="pos-payment-order-detail">{order.items.length === 0 ? <span>Sin detalle disponible</span> : order.items.map((item, index) => <span key={`${order.id}-${index}`}><b>{item.quantity}×</b><span>{item.name}</span><small>{formatCop(item.unit_price_cop)} c/u</small><em>{formatCop(item.line_subtotal_cop)}</em></span>)}</div>;
+    return <div className="pos-payment-order-detail">{order.customer_name ? <span className="pos-payment-order-customer">Cliente: {order.customer_name}</span> : null}{order.items.length === 0 ? <span>Sin detalle disponible</span> : order.items.map((item, index) => <span key={`${order.id}-${index}`}><b>{item.quantity}×</b><span>{item.name}</span><small>{formatCop(item.unit_price_cop)} c/u</small><em>{formatCop(item.line_subtotal_cop)}</em></span>)}</div>;
   }
 
-  function orderParty(order: PosPendingPayment, options: { canChangeTable?: boolean; canChangeMode?: boolean } = {}) {
-    const tableLabel = order.table_name ?? "Sin mesa";
+  function orderMode(order: PosPendingPayment) {
     const mode = order.service_mode ?? (order.kind === "local" ? "local" : order.kind === "delivery" ? "delivery" : "pickup");
+    return mode;
+  }
+
+  function orderPartyCell(order: PosPendingPayment, options: { canChangeTable?: boolean; canChangeMode?: boolean } = {}) {
+    const mode = orderMode(order);
+    const modeLabel = mode === "local" ? "Local" : mode === "delivery" ? "Domicilio" : mode === "takeaway" ? "Llevar" : "Recoger";
     return <div className="pos-pending-payment-party">
-      {options.canChangeMode
-        ? <>
-            <select aria-label={`Modalidad de ${order.code}`} className="pos-payment-service-mode" disabled={isCashierControlPending && updatingModeOrderId === order.id} onChange={(event) => updateCashierControls(order, { serviceMode: event.target.value as PosPendingPayment["service_mode"] })} value={mode}>
-              <option value="local">Local</option>
-              <option value="pickup">Recoger</option>
-              <option value="takeaway">Llevar</option>
-              <option value="delivery">Domicilio</option>
-            </select>
-            {mode === "local" && options.canChangeTable ? <label className="pos-pending-payment-table"><span>Mesa:</span><select aria-label={`Mesa de ${order.code}`} disabled={isTablePending} onChange={(event) => changeTable(order, event.target.value)} value={order.table_id ?? ""}><option value="">S/M</option>{orderTables.map((table, index) => <option key={table.id} value={table.id}>{index + 1}</option>)}</select></label> : null}
-          </>
-        : mode === "local" && options.canChangeTable
-        ? <label className="pos-pending-payment-table"><span>Mesa:</span><select aria-label={`Mesa de ${order.code}`} disabled={isTablePending} onChange={(event) => changeTable(order, event.target.value)} value={order.table_id ?? ""}><option value="">S/M</option>{orderTables.map((table, index) => <option key={table.id} value={table.id}>{index + 1}</option>)}</select></label>
-        : <strong>{mode === "local" ? tableLabel : mode === "delivery" ? "Domicilio" : mode === "takeaway" ? "Llevar" : "Recoger"}</strong>}
-      <small>{order.customer_name ?? "Sin cliente"}</small>
+      {mode === "local" ? <><span className="pos-payment-mode-label">Mesa:</span>{options.canChangeTable ? <select aria-label={`Mesa de ${order.code}`} className="pos-payment-table-select" disabled={isTablePending} onChange={(event) => changeTable(order, event.target.value)} value={order.table_id ?? ""}><option value="">S/M</option>{orderTables.map((table, index) => <option key={table.id} value={table.id}>M{index + 1}</option>)}</select> : <span className="pos-payment-mode-label">{order.table_name?.replace(/^Mesa\s*/i, "M") ?? "S/M"}</span>}<span aria-hidden="true" className="pos-payment-party-separator">|</span>{options.canChangeMode ? <select aria-label={`Modalidad de ${order.code}`} className="pos-payment-service-mode" disabled={isCashierControlPending && updatingModeOrderId === order.id} onChange={(event) => updateCashierControls(order, { serviceMode: event.target.value as PosPendingPayment["service_mode"] })} value={mode}><option value="local">Local</option><option value="pickup">Recoger</option><option value="takeaway">Llevar</option><option value="delivery">Domicilio</option></select> : <span className="pos-payment-mode-label">Local</span>}</> : options.canChangeMode ? <select aria-label={`Modalidad de ${order.code}`} className="pos-payment-service-mode" disabled={isCashierControlPending && updatingModeOrderId === order.id} onChange={(event) => updateCashierControls(order, { serviceMode: event.target.value as PosPendingPayment["service_mode"] })} value={mode}><option value="local">Local</option><option value="pickup">Recoger</option><option value="takeaway">Llevar</option><option value="delivery">Domicilio</option></select> : <span className="pos-payment-mode-label">{modeLabel}</span>}
     </div>;
   }
 
@@ -747,9 +739,9 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
                 {pendingPayments.map((order) => (
                   <article className={expandedOrderIds.has(order.id) ? "pending expanded" : "pending"} key={order.id}>
                     {orderItemsToggle(order)}
-                    <div className="pos-payment-order-code"><strong>{order.code}</strong><small>{orderTime(order.ordered_at)}</small></div>
-                    {orderParty(order, { canChangeTable: true })}
-                    <b>{formatCop(order.total_cop)}</b>
+                    <div className="pos-payment-order-code"><strong>{order.code}</strong><span>{orderTime(order.ordered_at)}</span></div>
+                    {orderPartyCell(order, { canChangeTable: true })}
+                    <b>{formatCop(order.total_cop, { decimals: false })}</b>
                     <span className="pos-pending-payment-actions">
                       <Link aria-label={`Editar ${order.code}`} className="icon-button" href={`/panel/pedidos/nuevo?edit=${encodeURIComponent(order.id)}`} title="Editar pedido pendiente"><Pencil size={15} /></Link>
                       <CustomerReceiptPrintButton label="" orderCode={order.code} orderId={order.id} />
@@ -768,11 +760,11 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
                 {paidTodayPayments.map((order) => (
                   <article className={`${order.dispatch_status === "delivered" ? "dispatch-delivered" : "dispatch-pending"}${expandedOrderIds.has(order.id) ? " expanded" : ""}`} key={order.id}>
                     {orderItemsToggle(order)}
-                    <div className="pos-payment-order-code"><strong>{order.code}</strong><small>{orderTime(order.ordered_at)}</small></div>
-                    {orderParty(order, { canChangeMode: true, canChangeTable: true })}
-                    <b>{formatCop(order.total_cop)}</b>
+                    <div className="pos-payment-order-code"><strong>{order.code}</strong><span>{orderTime(order.ordered_at)}</span></div>
+                    {orderPartyCell(order, { canChangeMode: true, canChangeTable: true })}
+                    <b>{formatCop(order.total_cop, { decimals: false })}</b>
+                    <button aria-label={`Marcar ${order.code} como ${order.dispatch_status === "delivered" ? "pendiente" : "entregado"}`} aria-pressed={order.dispatch_status === "delivered"} className={`pos-dispatch-button ${order.dispatch_status === "delivered" ? "delivered" : "pending"}`} disabled={isCashierControlPending && updatingDispatchOrderId === order.id} onClick={() => updateCashierControls(order, { dispatchStatus: order.dispatch_status === "delivered" ? "pending" : "delivered" })} title={order.dispatch_status === "delivered" ? "Entregado. Pulsa para marcar pendiente" : "Pendiente de entrega. Pulsa cuando se entregue"} type="button">{isCashierControlPending && updatingDispatchOrderId === order.id ? "…" : order.dispatch_status === "delivered" ? "E" : "P"}</button>
                     <span className="pos-payment-order-actions">
-                      <button aria-label={`Marcar ${order.code} como ${order.dispatch_status === "delivered" ? "pendiente" : "entregado"}`} aria-pressed={order.dispatch_status === "delivered"} className={`pos-dispatch-button ${order.dispatch_status === "delivered" ? "delivered" : "pending"}`} disabled={isCashierControlPending && updatingDispatchOrderId === order.id} onClick={() => updateCashierControls(order, { dispatchStatus: order.dispatch_status === "delivered" ? "pending" : "delivered" })} title={order.dispatch_status === "delivered" ? "Entregado. Pulsa para marcar pendiente" : "Pendiente de entrega. Pulsa cuando se entregue"} type="button">{isCashierControlPending && updatingDispatchOrderId === order.id ? "…" : order.dispatch_status === "delivered" ? "E" : "P"}</button>
                       <CustomerReceiptPrintButton label="" orderCode={order.code} orderId={order.id} />
                     </span>
                     {orderItemsDetail(order)}
@@ -793,7 +785,7 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
             </header>
             <div className="cash-payment-body">
               <div className="cash-payment-header">
-                <div className="cash-total-display"><span>Total pendiente</span><strong>{formatCop(selectedTotal)}</strong></div>
+                <div className="cash-total-display"><span>Total pendiente</span><strong>{formatCop(selectedTotal, { decimals: false })}</strong></div>
                 <div className="pending-payment-method-picker">
                   <span>Método de pago</span>
                   <div>{(["cash", "transfer", "mixed"] as const).map((item) => <button className={method === item ? "active" : ""} key={item} onClick={() => setMethod(item)} type="button">{paymentLabel(item)}</button>)}</div>
@@ -804,11 +796,11 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
                   <button className={["cash-exact-button", cashSelectedOption === "exact" ? "selected" : ""].filter(Boolean).join(" ")} onClick={() => { setCashReceived(String(selectedTotal)); setCashSelectedOption("exact"); }} type="button"><Banknote size={28} /><span>Pago exacto</span></button>
                   <section className="cash-other-amounts" aria-label="Otros montos">
                     <div className="cash-section-title"><Zap size={16} /><span>Montos rápidos</span></div>
-                    <div className="cash-denomination-grid">{validCashDenominations.map((amount) => <button className={["cash-denomination", cashSelectedOption === `denomination:${amount}` ? "selected" : ""].filter(Boolean).join(" ")} key={amount} onClick={() => { setCashReceived(String(amount)); setCashSelectedOption(`denomination:${amount}`); }} type="button">{formatCop(amount)}</button>)}</div>
-                    {cashSuggestions.length > 0 ? <div className="cash-denomination-grid">{cashSuggestions.map((amount) => <button className={["cash-denomination", cashSelectedOption === `suggestion:${amount}` ? "selected" : ""].filter(Boolean).join(" ")} key={amount} onClick={() => { setCashReceived(String(amount)); setCashSelectedOption(`suggestion:${amount}`); }} type="button">{formatCop(amount)}</button>)}</div> : null}
+                    <div className="cash-denomination-grid">{validCashDenominations.map((amount) => <button className={["cash-denomination", cashSelectedOption === `denomination:${amount}` ? "selected" : ""].filter(Boolean).join(" ")} key={amount} onClick={() => { setCashReceived(String(amount)); setCashSelectedOption(`denomination:${amount}`); }} type="button">{formatCop(amount, { decimals: false })}</button>)}</div>
+                    {cashSuggestions.length > 0 ? <div className="cash-denomination-grid">{cashSuggestions.map((amount) => <button className={["cash-denomination", cashSelectedOption === `suggestion:${amount}` ? "selected" : ""].filter(Boolean).join(" ")} key={amount} onClick={() => { setCashReceived(String(amount)); setCashSelectedOption(`suggestion:${amount}`); }} type="button">{formatCop(amount, { decimals: false })}</button>)}</div> : null}
                     <label className="field cash-manual-amount"><span>Otro monto</span><div className="cash-manual-input"><WalletCards size={22} /><input inputMode="numeric" onChange={(event) => { setCashReceived(event.target.value.replace(/\D/g, "")); setCashSelectedOption(null); }} placeholder="Ingresar monto" value={cashReceived} /></div></label>
                   </section>
-                  <div className="cash-change-summary"><span className="cash-summary-received"><ReceiptText size={22} />Recibido:<strong>{cashReceivedValue > 0 ? formatCop(cashReceivedValue) : "-"}</strong></span><span className="cash-summary-change"><Repeat2 size={26} />Cambio:<strong>{cashReceivedValue >= selectedTotal ? formatCop(cashChange) : "-"}</strong></span></div>
+                  <div className="cash-change-summary"><span className="cash-summary-received"><ReceiptText size={22} />Recibido:<strong>{cashReceivedValue > 0 ? formatCop(cashReceivedValue, { decimals: false }) : "-"}</strong></span><span className="cash-summary-change"><Repeat2 size={26} />Cambio:<strong>{cashReceivedValue >= selectedTotal ? formatCop(cashChange, { decimals: false }) : "-"}</strong></span></div>
                   {cashReceivedValue > 0 && cashReceivedValue < selectedTotal ? <p className="form-status error">El monto recibido no cubre el total.</p> : null}
                 </>
               ) : null}

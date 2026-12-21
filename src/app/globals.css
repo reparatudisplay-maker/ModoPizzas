@@ -3984,6 +3984,23 @@ a {
   min-width: 0;
 }
 
+.product-modal {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(780px, calc(100vw - 36px));
+  max-height: min(820px, calc(100dvh - 36px));
+  min-height: 0;
+  overflow: hidden;
+}
+
+.product-modal > .compact-card {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
 .purchase-invoice-details,
 .purchase-lines-section,
 .purchase-cost-summary {
@@ -4247,17 +4264,17 @@ a {
   box-shadow: 0 12px 24px rgb(24 18 12 / 16%);
 }
 
-/* Dentro del modal de compras, el selector se abre sobre la fila para no quedar
-   oculto bajo el resumen fijo cuando se registra una factura extensa. */
-.purchase-lines-list .product-autocomplete .autocomplete-results {
-  top: auto !important;
-  bottom: calc(100% - 2px) !important;
-  border-radius: 6px 6px 0 0;
-  box-shadow: 0 -12px 24px rgb(24 18 12 / 16%);
-}
-
-.purchase-lines-list:has(.product-autocomplete:focus-within) {
+.autocomplete-results-portal {
+  position: fixed;
+  z-index: 1200;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: 0;
+  width: min(360px, calc(100vw - 16px));
   overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 6px;
 }
 
 .autocomplete-results button {
@@ -4395,6 +4412,16 @@ a {
 }
 
 @media (max-width: 680px) {
+  .product-modal {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .product-modal > .compact-card {
+    gap: 10px;
+    padding: 10px;
+  }
+
   .purchase-modal-backdrop {
     padding: 8px;
   }
@@ -6637,13 +6664,20 @@ a {
 
 .pos-pending-payments-list article {
   align-items: center;
+  font-size: .72rem;
+  min-height: 42px;
   box-sizing: border-box;
   display: grid;
-  gap: 8px;
+  gap: 5px;
   grid-template-areas: "toggle order party total actions";
-  grid-template-columns: 24px minmax(0, .82fr) minmax(0, 1fr) auto minmax(0, auto);
+  grid-template-columns: 24px minmax(86px, 100px) minmax(0, 1fr) auto minmax(0, auto);
   min-width: 0;
   width: 100%;
+}
+
+.pos-pending-payments-list.paid article {
+  grid-template-areas: "toggle order party total status actions";
+  grid-template-columns: 22px minmax(86px, 100px) minmax(0, 1fr) auto 25px 27px;
 }
 
 .pos-pending-payments-list article.expanded {
@@ -6652,11 +6686,17 @@ a {
     "detail detail detail detail detail";
 }
 
+.pos-pending-payments-list.paid article.expanded {
+  grid-template-areas:
+    "toggle order party total status actions"
+    "detail detail detail detail detail detail";
+}
+
 .pos-pending-payments-list article {
   background: var(--surface-muted);
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 8px;
+  padding: 4px 6px;
 }
 
 .pos-pending-payments-list.paid article {
@@ -6683,18 +6723,56 @@ a {
 }
 
 .pos-pending-payments-list article > .pos-payment-order-expand { grid-area: toggle; }
-.pos-pending-payments-list article > .pos-payment-order-code { grid-area: order; }
+.pos-pending-payments-list article > .pos-payment-order-code {
+  align-items: center;
+  display: flex;
+  gap: 4px;
+  grid-area: order;
+  min-width: 0;
+  white-space: nowrap;
+}
+.pos-pending-payments-list article > .pos-payment-order-code strong,
+.pos-pending-payments-list article > .pos-payment-order-code span {
+  font-size: inherit;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.pos-pending-payments-list article > .pos-payment-order-code span {
+  border-left: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  padding-left: 4px;
+}
+.pos-pending-payments-list article > .pos-payment-order-code span { color: var(--muted); }
 .pos-pending-payments-list article > .pos-pending-payment-party { grid-area: party; }
 .pos-pending-payments-list article > b { grid-area: total; }
 .pos-pending-payments-list article > .pos-pending-payment-actions,
 .pos-pending-payments-list article > .pos-payment-order-actions { grid-area: actions; }
 .pos-pending-payments-list article > .pos-payment-order-actions { justify-self: end; min-width: 0; max-width: 100%; }
+.pos-pending-payments-list.paid article > .pos-dispatch-button { grid-area: status; }
 
 .pos-pending-payment-party strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.pos-pending-payments-list article > .pos-pending-payment-party {
+  align-items: center;
+  border-left: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  color: var(--text);
+  display: inline-flex;
+  font-size: inherit;
+  font-weight: 700;
+  gap: 4px;
+  line-height: 1.2;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  padding-left: 6px;
+}
+
+.pos-payment-mode-label,
+.pos-payment-party-separator { flex: 0 0 auto; white-space: nowrap; }
+.pos-payment-party-separator { color: var(--muted); }
 
 .pos-pending-payment-table {
   align-items: center;
@@ -6736,20 +6814,39 @@ a {
   border-radius: 4px;
   color: var(--text);
   font: inherit;
-  font-size: .68rem;
+  font-size: inherit;
   font-weight: 750;
-  height: 20px;
+  height: 21px;
   line-height: 1;
   margin: 0;
-  max-width: 90px;
+  max-width: 82px;
   min-width: 0;
-  padding: 0 2px;
+  padding: 0 1px;
   width: max-content;
 }
 .pos-payment-service-mode:focus-visible { border-color: var(--accent); outline: none; }
 
+.pos-payment-table-select {
+  appearance: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+  font-weight: 750;
+  height: 21px;
+  line-height: 1;
+  margin: 0;
+  min-width: 37px;
+  padding: 0 1px;
+  text-align: center;
+}
+.pos-payment-table-select:focus-visible { border-color: var(--accent); outline: none; }
+
 .pos-pending-payments-list article > b {
-  font-size: .82rem;
+  border-left: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  font-size: inherit;
+  padding-left: 6px;
   white-space: nowrap;
 }
 
@@ -6814,20 +6911,34 @@ a {
   padding-top: 3px;
 }
 
+.pos-payment-order-customer {
+  color: var(--muted);
+  font-size: .72rem;
+  min-width: 0;
+}
+
 @container (max-width: 440px) {
   .pos-pending-payments-list article {
     gap: 5px;
-    grid-template-areas: "toggle order party total actions";
-    grid-template-columns: 24px minmax(0, .82fr) minmax(0, .92fr) auto minmax(0, auto);
+    grid-template-columns: 22px minmax(86px, 90px) minmax(0, 1fr) auto minmax(0, auto);
+  }
+  .pos-pending-payments-list.paid article {
+    grid-template-areas: "toggle order party total status actions";
+    grid-template-columns: 20px minmax(86px, 90px) minmax(0, 1fr) auto 23px 25px;
   }
   .pos-pending-payments-list article.expanded {
     grid-template-areas:
       "toggle order party total actions"
       "detail detail detail detail detail";
   }
+  .pos-pending-payments-list.paid article.expanded {
+    grid-template-areas:
+      "toggle order party total status actions"
+      "detail detail detail detail detail detail";
+  }
   .pos-pending-payment-party { min-width: 0; }
   .pos-pending-payment-party strong, .pos-pending-payment-table { white-space: nowrap; }
-  .pos-pending-payment-actions { gap: 3px; }
+  .pos-pending-payment-actions { gap: 2px; }
   .pos-pending-payment-actions .secondary-button { min-width: 58px; padding-inline: 7px; }
 }
 
@@ -6904,7 +7015,7 @@ a {
   background: color-mix(in srgb, #10b981 17%, var(--surface));
   cursor: pointer;
   font: inherit;
-  font-size: .68rem;
+  font-size: inherit;
   font-weight: 700;
 }
 
@@ -6916,7 +7027,7 @@ a {
   background: #b42318;
   border-color: #ef4444;
   color: #fff;
-  font-size: .68rem;
+  font-size: inherit;
   min-height: 27px;
   min-width: 27px;
   padding: 3px 5px;
@@ -6926,7 +7037,7 @@ a {
   background: color-mix(in srgb, #10b981 20%, var(--surface));
   border-color: color-mix(in srgb, #10b981 60%, var(--line));
   color: #047857;
-  font-size: .68rem;
+  font-size: inherit;
   min-width: 27px;
   padding: 3px 5px;
 }
@@ -6995,6 +7106,30 @@ a {
 
 .pending-payment-modal .cash-exact-button {
   min-height: 64px;
+  padding: 6px 10px;
+}
+
+.pending-payment-modal .cash-total-display {
+  min-height: 82px;
+  padding: 9px 14px;
+}
+
+.pending-payment-modal .cash-total-display strong {
+  font-size: clamp(2rem, 5vw, 2.8rem);
+}
+
+.pending-payment-modal .cash-other-amounts {
+  gap: 6px;
+  padding: 7px 9px 9px;
+}
+
+.pending-payment-modal .cash-denomination-grid {
+  gap: 6px;
+}
+
+.pending-payment-modal .cash-denomination {
+  min-height: 42px;
+  padding: 5px 9px;
 }
 
 .pending-payment-method-picker {
@@ -9648,17 +9783,26 @@ a {
   }
 
   .pos-pending-payments-panel .pos-pending-payments-list article {
-    grid-template-columns: 24px minmax(0, 1fr) auto minmax(0, auto);
+    grid-template-columns: 20px minmax(86px, 90px) minmax(0, 1fr) auto minmax(0, auto);
     grid-template-areas:
-      "toggle order total actions"
-      "toggle party total actions";
+      "toggle order party total actions";
+  }
+
+  .pos-pending-payments-panel .pos-pending-payments-list.paid article {
+    grid-template-columns: 18px minmax(86px, 90px) minmax(0, 1fr) auto 23px 25px;
+    grid-template-areas: "toggle order party total status actions";
   }
 
   .pos-pending-payments-panel .pos-pending-payments-list article.expanded {
     grid-template-areas:
-      "toggle order total actions"
-      "toggle party total actions"
-      "detail detail detail detail";
+      "toggle order party total actions"
+      "detail detail detail detail detail";
+  }
+
+  .pos-pending-payments-panel .pos-pending-payments-list.paid article.expanded {
+    grid-template-areas:
+      "toggle order party total status actions"
+      "detail detail detail detail detail detail";
   }
 
   .pos-pending-payments-panel .pos-pending-payment-party strong {
