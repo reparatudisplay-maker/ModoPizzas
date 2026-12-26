@@ -14,13 +14,14 @@ import { createClient } from "@/lib/supabase-browser";
 type Ingredient = { source_kind: "inventory_item" | "preparation"; source_id: string; name: string };
 export type PublicPizzaPrice = { id: string; flavor_id: string; flavor_name: string; commercial_description: string | null; image_url: string | null; allows_half_and_half: boolean; category_id: string | null; category_name: string; size_id: string; size_name: string; diameter_cm: number | null; slices_count: number | null; sort_order: number; sale_price_cop: number; available: boolean; ingredients: Ingredient[] };
 export type PublicProduct = { id: string; name: string; image_url: string | null; presentation_quantity: number | null; presentation_unit: StockUnit | null; sale_price_cop: number; available: boolean };
+export type PublicMenuDish = { code: string; name: string; description: string | null; image_url: string; sale_price_cop: number };
 type Addition = { id: string; name: string; image_url: string | null; size_id: string; price_cop: number; max_allowed: number; flavor_ids: string[]; category_ids: string[] };
 type OpeningHour = { day: string; is_open: boolean; opens_at: string; closes_at: string };
 export type PublicBusinessInfo = { business_name: string; phone: string; whatsapp_number: string; address: string | null; neighborhood: string | null; city: string | null; weekday_hours: string | null; weekend_hours: string | null; opening_hours: OpeningHour[]; maps_url: string | null; info_text: string | null; instagram_url: string | null; facebook_url: string | null; email?: string | null; legal_contact_email?: string | null };
-export type PublicCatalog = { pizzas: PublicPizzaPrice[]; products: PublicProduct[]; additions: Addition[]; combos: PosComboOption[]; business: PublicBusinessInfo };
+export type PublicCatalog = { pizzas: PublicPizzaPrice[]; products: PublicProduct[]; additions: Addition[]; combos: PosComboOption[]; lasagnas?: PublicMenuDish[]; business: PublicBusinessInfo };
 export type PublicCustomer = { id: string; full_name: string; phone: string; email: string };
 type CartAddition = Addition & { quantity: number; scope: "whole" | "left" | "right"; scope_label: string | null };
-type CartLine = { key: string; kind: "pizza" | "sale_product"; id: string; secondary_id?: string | null; name: string; secondary_name?: string | null; size_name?: string | null; image_url: string | null; quantity: number; unit_price_cop: number; additions: CartAddition[]; removed_components: Ingredient[]; presentation?: string | null; combo_instance_id?: string | null; combo_name?: string | null; combo_variant_name?: string | null; combo_unit_price_cop?: number; combo_normal_price_cop?: number; combo_savings_cop?: number; combo_is_primary?: boolean };
+type CartLine = { key: string; kind: "pizza" | "sale_product" | "temporary_menu"; id: string; secondary_id?: string | null; name: string; secondary_name?: string | null; size_name?: string | null; image_url: string | null; quantity: number; unit_price_cop: number; additions: CartAddition[]; removed_components: Ingredient[]; presentation?: string | null; combo_instance_id?: string | null; combo_name?: string | null; combo_variant_name?: string | null; combo_unit_price_cop?: number; combo_normal_price_cop?: number; combo_savings_cop?: number; combo_is_primary?: boolean };
 type PizzaGroup = { id: string; price: PublicPizzaPrice; prices: PublicPizzaPrice[] };
 type PizzaDraft = { line: CartLine; initial: PublicPizzaPrice };
 
@@ -50,11 +51,12 @@ export function PublicStorefront({ catalog, catalogUnavailable = false, customer
   useEffect(() => { if (heroGroups.length < 2) return; const timer = window.setInterval(() => setHeroIndex((current) => (current + 1) % heroGroups.length), 5000); return () => window.clearInterval(timer); }, [heroGroups.length]);
   const activeHeroIndex = heroGroups.length ? heroIndex % heroGroups.length : 0;
   const hero = heroGroups[activeHeroIndex]?.price ?? pizzaGroups[0]?.price ?? null;
-  const categories = ["PIZZAS", "BEBIDAS"];
+  const categories = ["PIZZAS", ...((catalog.lasagnas?.length ?? 0) > 0 ? ["LASAÑAS"] : []), "BEBIDAS"];
   const search = query.trim().toLocaleLowerCase("es-CO");
   const matches = (value: string) => !search || value.toLocaleLowerCase("es-CO").includes(search);
   const visiblePizzas = pizzaGroups.filter((group) => category === "PIZZAS" && matches(`${group.price.flavor_name} ${group.price.category_name} ${group.price.commercial_description ?? ""}`));
   const visibleProducts = catalog.products.filter((product) => product.available && category === "BEBIDAS" && matches(`${product.name} ${presentation(product)}`));
+  const visibleLasagnas = (catalog.lasagnas ?? []).filter((dish) => category === "LASAÑAS" && matches(`${dish.name} ${dish.description ?? ""}`));
   const visibleCombos = catalog.combos.filter((combo) => matches(`${combo.name} ${combo.description ?? ""}`));
   const total = cart.reduce((sum, line) => sum + lineTotal(line), 0);
   const itemCount = cart.reduce((sum, line) => sum + line.quantity, 0);
@@ -78,6 +80,14 @@ export function PublicStorefront({ catalog, catalogUnavailable = false, customer
       const existing = current.find((line) => line.kind === "sale_product" && line.id === product.id);
       if (existing) return current.map((line) => line.key === existing.key ? { ...line, quantity: line.quantity + 1 } : line);
       return [...current, { key: cartKey(`product:${product.id}`), kind: "sale_product", id: product.id, name: product.name, image_url: product.image_url, quantity: 1, unit_price_cop: product.sale_price_cop, additions: [], removed_components: [], presentation: presentation(product) }];
+    });
+    setCartOpen(true);
+  }
+  function addLasagna(dish: PublicMenuDish) {
+    setCart((current) => {
+      const existing = current.find((line) => line.kind === "temporary_menu" && line.id === dish.code);
+      return existing ? current.map((line) => line.key === existing.key ? { ...line, quantity: line.quantity + 1 } : line)
+        : [...current, { key: cartKey(dish.code), kind: "temporary_menu", id: dish.code, name: dish.name, image_url: dish.image_url, quantity: 1, unit_price_cop: dish.sale_price_cop, additions: [], removed_components: [] }];
     });
     setCartOpen(true);
   }
@@ -161,7 +171,23 @@ export function PublicStorefront({ catalog, catalogUnavailable = false, customer
       </div>
       <a className="public-holiday-cta" href="#combos">Descubre los combos <ChevronRight size={17}/></a>
     </section>
-    <section className="public-menu" id="menu"><div className="public-section-heading"><span>NUESTRO MENÚ</span><h2>ELIGE TU FAVORITA</h2></div>{catalogUnavailable ? <p className="public-catalog-notice">Estamos preparando el menu en linea. Vuelve en unos minutos.</p> : <><div className="public-menu-tools"><div className="public-category-strip">{categories.map((item) => <button className={category === item ? "active" : ""} key={item} onClick={() => setCategory(item)} type="button">{item}</button>)}</div><label className="public-search"><Search size={18}/><input onChange={(event) => setQuery(event.target.value)} placeholder="Buscar en el menú" value={query}/></label></div>{visiblePizzas.length ? <div className="public-card-grid">{visiblePizzas.map((group) => <PizzaCard group={group} key={group.id} onOrder={() => { trackAnalytics({ type: "product_view", action: "view", entityKind: "pizza_price", entityId: group.prices[0].id }); setSelectedPizza(group.prices[0]); }}/>)}</div> : null}{visibleCombos.length && category === "PIZZAS" ? <section className="public-holiday-combos" id="combos"><div className="public-holiday-combos-heading"><div><span>PARA COMPARTIR</span><h2>Combos navideños</h2></div><a href="#menu">Ver todo el menú <ChevronRight size={16}/></a></div><div className="public-combo-grid">{visibleCombos.map((combo) => <PublicPromotionalComboCard combo={combo} key={combo.id} onChoose={() => { trackAnalytics({ type: "combo_select", action: "select", entityKind: "combo", entityId: combo.id }); setSelectedCombo(combo); }}/>)}</div></section> : null}{visibleProducts.length ? <><div className="public-subheading"><span/><h3>Bebidas y productos</h3><span/></div><div className="public-product-grid">{visibleProducts.map((product) => <ProductCard key={product.id} product={product} onAdd={() => { trackAnalytics({ type: "product_view", action: "view", entityKind: "sale_product", entityId: product.id }); addProduct(product); }}/>)}</div></> : null}{!visiblePizzas.length && !(visibleCombos.length && category === "PIZZAS") && !visibleProducts.length ? <p className="public-empty">No encontramos opciones con esa busqueda.</p> : null}</>}</section>
+    <section className="public-menu" id="menu">
+      <div className="public-section-heading"><span>NUESTRO MENÚ</span><h2>ELIGE TU FAVORITA</h2></div>
+      {catalogUnavailable ? <p className="public-catalog-notice">Estamos preparando el menu en linea. Vuelve en unos minutos.</p> : <>
+        <div className="public-menu-tools">
+          <div className="public-category-strip">{categories.map((item) => <button className={category === item ? "active" : ""} key={item} onClick={() => setCategory(item)} type="button">{item}</button>)}</div>
+          <label className="public-search"><Search size={18}/><input onChange={(event) => setQuery(event.target.value)} placeholder="Buscar en el menú" value={query}/></label>
+        </div>
+        {visiblePizzas.length > 0 ? <div className="public-card-grid">{visiblePizzas.map((group) => <PizzaCard group={group} key={group.id} onOrder={() => { trackAnalytics({ type: "product_view", action: "view", entityKind: "pizza_price", entityId: group.prices[0].id }); setSelectedPizza(group.prices[0]); }}/>)}</div> : null}
+        {visibleLasagnas.length > 0 ? <div className="public-card-grid">{visibleLasagnas.map((dish) => <article className="public-pizza-card" key={dish.code}>
+          <div className="public-card-image"><img alt={dish.name} src={dish.image_url}/></div>
+          <div className="public-card-content"><small>Lasañas</small><h3>{dish.name}</h3><p>{dish.description}</p><div><strong>{formatCop(dish.sale_price_cop)}</strong><button onClick={() => addLasagna(dish)} type="button">Pedir <ChevronRight size={16}/></button></div></div>
+        </article>)}</div> : null}
+        {visibleCombos.length > 0 && category === "PIZZAS" ? <section className="public-holiday-combos" id="combos"><div className="public-holiday-combos-heading"><div><span>PARA COMPARTIR</span><h2>Combos navideños</h2></div><a href="#menu">Ver todo el menú <ChevronRight size={16}/></a></div><div className="public-combo-grid">{visibleCombos.map((combo) => <PublicPromotionalComboCard combo={combo} key={combo.id} onChoose={() => { trackAnalytics({ type: "combo_select", action: "select", entityKind: "combo", entityId: combo.id }); setSelectedCombo(combo); }}/>)}</div></section> : null}
+        {visibleProducts.length > 0 ? <><div className="public-subheading"><span/><h3>Bebidas y productos</h3><span/></div><div className="public-product-grid">{visibleProducts.map((product) => <ProductCard key={product.id} product={product} onAdd={() => { trackAnalytics({ type: "product_view", action: "view", entityKind: "sale_product", entityId: product.id }); addProduct(product); }}/>)}</div></> : null}
+        {!visiblePizzas.length && !(visibleCombos.length && category === "PIZZAS") && !visibleProducts.length && !visibleLasagnas.length ? <p className="public-empty">No encontramos opciones con esa busqueda.</p> : null}
+      </>}
+    </section>
     <BusinessSection business={catalog.business} />
     <PublicFooter business={catalog.business} />
     {whatsapp ? <a aria-label="Escribir por WhatsApp" className="public-whatsapp-float" href={`https://wa.me/${whatsapp}`} onClick={() => trackAnalytics({ type: "cta_click", action: "whatsapp" })} rel="noreferrer" target="_blank"><MessageCircle size={24}/><span>WhatsApp</span></a> : null}
@@ -415,7 +441,8 @@ function CartDrawer({ business, cart, customer, directOrderingEnabled, products,
     if (!customer || !validateCheckout()) return false;
     setSubmitting(channel);
     setSubmissionError("");
-    const { error } = await createClient().rpc("create_public_order_request", {
+    const hasLasagna = cart.some((line) => line.kind === "temporary_menu");
+    const { error } = await createClient().rpc(hasLasagna ? "create_public_order_request_with_lasagna" : "create_public_order_request", {
       p_channel: channel,
       p_kind: kind,
       p_customer_name: customerName,
@@ -438,7 +465,7 @@ function CartDrawer({ business, cart, customer, directOrderingEnabled, products,
       p_client_request_id: crypto.randomUUID()
     });
     setSubmitting(null);
-    if (error) { setSubmissionError(error.message); return false; }
+    if (error) { setSubmissionError(hasLasagna && error.code === "PGRST202" ? "El registro de pedidos de lasaña requiere la actualización pendiente." : error.message); return false; }
     return true;
   }
 

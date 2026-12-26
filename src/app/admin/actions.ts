@@ -472,7 +472,7 @@ export type KitchenTicket = {
   order: { id: string; code: string; kind: string; ordered_at: string; table_name: string | null; notes: string | null };
   items: Array<{
     id: string;
-    kind: "pizza" | "sale_product";
+    kind: "pizza" | "sale_product" | "temporary_menu" | "free_sale" | "unknown";
     quantity: number;
     name: string;
     notes: string | null;
@@ -514,6 +514,7 @@ export type PosOrderReceipt = {
     id: string;
     code: string;
     kind: string;
+    table_name: string | null;
     subtotal_cop: number;
     combo_price_adjustment_cop: number;
     discount_cop: number;
@@ -3971,7 +3972,6 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
   const paidEditCashReceivedCop = getDecimal(formData, "paid_edit_cash_received_cop", 0);
   const reintegratePreparedIngredients = getString(formData, "reintegrate_prepared_ingredients") === "true";
 
-  if (paidOrderEdit) return { status: "error", message: "La edición de pedidos cobrados aún está pendiente de habilitación." };
   if (!["local", "pickup", "delivery"].includes(kind)) return { status: "error", message: "Selecciona el tipo de pedido." };
   if (tableId && kind !== "local") return { status: "error", message: "La mesa solo aplica para consumo en local." };
   if (!["cash", "card", "transfer", "mixed", "pending", "rappi", "didi"].includes(paymentMethod)) return { status: "error", message: "Selecciona la forma de pago." };
@@ -4529,12 +4529,13 @@ export async function getKitchenTicket(orderId: string): Promise<KitchenTicketSt
     const item = asRecord(entry);
     const rawBase = asRecord(item.base);
     const hasBase = Object.keys(rawBase).length > 0;
+    const kind: KitchenTicket["items"][number]["kind"] = item.kind === "pizza" || item.kind === "sale_product" || item.kind === "temporary_menu" || item.kind === "free_sale" ? item.kind : "unknown";
     return {
       id: text(item.id),
-      kind: item.kind === "sale_product" ? "sale_product" as const : "pizza" as const,
+      kind,
       quantity: quantity(item.quantity),
       name: text(item.name, "Producto sin nombre"),
-      notes: optionalText(item.notes),
+      notes: item.kind === "temporary_menu" && text(item.notes).trim().toUpperCase() === "PENDIENTE DE INTEGRACIÓN DE COSTOS Y CONSUMOS" ? null : optionalText(item.notes),
       size: optionalText(item.size),
       presentation: presentationByOrderItemId.get(text(item.id)) ?? null,
       requires_preparation: item.requires_preparation === true,
@@ -4599,7 +4600,7 @@ export async function getPosOrderReceipt(orderId: string): Promise<PosOrderRecei
   const { data, error } = await supabase
     .from("pos_orders")
     .select(`
-      id, code, kind, status, subtotal_cop, combo_price_adjustment_cop, discount_cop, delivery_cop, total_cop, payment_method, ordered_at,
+      id, code, kind, table_name_snapshot, status, subtotal_cop, combo_price_adjustment_cop, discount_cop, delivery_cop, total_cop, payment_method, ordered_at,
       pos_order_payments(method, amount_cop, cash_received_cop, cash_change_cop),
       pos_order_items(
         id, item_kind, quantity, product_name_snapshot, unit_price_cop, line_subtotal_cop,
@@ -4629,6 +4630,7 @@ export async function getPosOrderReceipt(orderId: string): Promise<PosOrderRecei
         id: text(record.id),
         code: text(record.code),
         kind: text(record.kind),
+        table_name: typeof record.table_name_snapshot === "string" ? record.table_name_snapshot : null,
         subtotal_cop: numberValue(record.subtotal_cop),
         combo_price_adjustment_cop: numberValue(record.combo_price_adjustment_cop),
         discount_cop: numberValue(record.discount_cop),

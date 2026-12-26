@@ -334,11 +334,16 @@ export function disconnectBlePrinter() {
 
 function toPrinterAscii(value: string) {
   return value
+    .replace(/\r\n?/g, "\n")
+    .replace(/[^\S\n]+/g, " ")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/ñ/gi, (character) => character === "Ñ" ? "N" : "n")
     .replace(/[×✕]/g, " x ")
     .replace(/·/g, " - ")
+    .replace(/[\u2010-\u2015]/g, "-")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
     .replace(/[^\x20-\x7E\n]/g, "");
 }
 
@@ -347,7 +352,15 @@ function wrapThermalLine(line: string, width = 32) {
   if (words.length === 0) return [""];
   const rows: string[] = [];
   let row = "";
-  for (const word of words) {
+  for (const originalWord of words) {
+    let word = originalWord;
+    while (word.length > width) {
+      if (row) rows.push(row);
+      rows.push(word.slice(0, width));
+      row = "";
+      word = word.slice(width);
+    }
+    if (!word) continue;
     const candidate = row ? `${row} ${word}` : word;
     if (row && candidate.length > width) {
       rows.push(row);

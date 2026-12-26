@@ -61,6 +61,12 @@ type PublicComboRow = {
   }>;
 };
 
+type PublicLasagnaRow = {
+  code: string;
+  sale_price_cop: number;
+  menu_family_items: { name: string; commercial_description: string | null; is_active: boolean } | null;
+};
+
 function currentTimeMs() {
   return Date.now();
 }
@@ -76,7 +82,7 @@ async function signedImage(supabase: Awaited<ReturnType<typeof createServerSupab
 export default async function HomePage() {
   const supabase = await createServerSupabaseClient();
   const publicCatalogClient = createSupabaseAdminClient() ?? supabase;
-  const [{ data, error }, businessResult, combosResult, userResult, directOrdersResult] = await Promise.all([
+  const [{ data, error }, businessResult, combosResult, userResult, directOrdersResult, lasagnaResult] = await Promise.all([
     supabase.rpc("get_public_menu_catalog"),
     supabase.rpc("get_public_business_information"),
     publicCatalogClient
@@ -85,7 +91,10 @@ export default async function HomePage() {
       .eq("is_active", true)
       .order("sort_order", { ascending: true }),
     supabase.auth.getUser(),
-    supabase.from("site_settings").select("public_direct_ordering_enabled").eq("id", true).maybeSingle()
+    supabase.from("site_settings").select("public_direct_ordering_enabled").eq("id", true).maybeSingle(),
+    publicCatalogClient.from("pos_temporary_menu_catalog")
+      .select("code, sale_price_cop, menu_family_items!inner(name, commercial_description, is_active)")
+      .eq("code", "LASANA-CARNE").eq("is_active", true).maybeSingle()
   ]);
   const user = userResult.data.user;
   const profileResult = user
@@ -103,6 +112,7 @@ export default async function HomePage() {
     business: fallbackBusiness
   };
   const rawCatalog = (data ?? {}) as Partial<PublicCatalog>;
+  const lasagna = lasagnaResult.data as unknown as PublicLasagnaRow | null;
   const catalog: PublicCatalog = {
     ...fallbackCatalog,
     ...rawCatalog,
@@ -110,6 +120,13 @@ export default async function HomePage() {
     products: rawCatalog.products ?? [],
     additions: rawCatalog.additions ?? [],
     combos: rawCatalog.combos ?? [],
+    lasagnas: lasagna?.menu_family_items?.is_active && Number(lasagna.sale_price_cop) > 0 ? [{
+      code: lasagna.code,
+      name: lasagna.menu_family_items.name,
+      description: lasagna.menu_family_items.commercial_description,
+      image_url: "/lasana-carne.webp",
+      sale_price_cop: Number(lasagna.sale_price_cop)
+    }] : [],
     business: { ...fallbackBusiness, ...(rawCatalog.business ?? {}), ...(businessResult.data ?? {}) }
   };
   const pizzaPriceByFlavorAndSize = new Map(catalog.pizzas.map((price) => [`${price.flavor_id}:${price.size_id}`, price]));

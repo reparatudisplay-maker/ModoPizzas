@@ -2,6 +2,19 @@
 
 const CSS_PIXELS_PER_MILLIMETER = 96 / 25.4;
 
+export function formatThermalTicketDate(value: string) {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) return "Sin fecha";
+  const day = new Intl.DateTimeFormat("es-CO", {
+    timeZone: "America/Bogota", day: "2-digit", month: "2-digit", year: "2-digit"
+  }).format(date);
+  const time = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Bogota", hour: "numeric", minute: "2-digit", hour12: true
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) => time.find((entry) => entry.type === type)?.value ?? "";
+  return `${day} - ${part("hour")}:${part("minute")} ${part("dayPeriod")}`;
+}
+
 export function canUseBrowserPrint() {
   return typeof window !== "undefined" && typeof window.print === "function";
 }
@@ -47,7 +60,7 @@ const thermalDocumentStyles = `
   .kitchen-ticket-quantity-list li > span, .kitchen-ticket-group p > span, .kitchen-ticket-summary p > span, .customer-receipt-items li > div > strong { min-width: 0; overflow-wrap: anywhere; }
   .kitchen-ticket-quantity-list li > strong, .kitchen-ticket-group p > strong, .kitchen-ticket-summary p > strong { flex: 0 0 auto; white-space: nowrap; text-align: right; }
   .kitchen-ticket-additions, .kitchen-ticket-order-notes { display: grid; gap: 2px; padding: 4px; background: transparent; }
-  .kitchen-ticket-order-meta { align-items: center; display: flex; flex-wrap: wrap; gap: 0; padding: 4px 0; background: #f1f1f1; }
+  .kitchen-ticket-order-meta { align-items: center; display: grid; gap: 0; padding: 4px 0; background: #f1f1f1; }
   .kitchen-ticket-order-meta .print-template-part { border: 0; font-size: .68rem; padding: 0; white-space: nowrap; }
   .kitchen-ticket-group > b, .kitchen-ticket-delivery > b { display: block; padding: 2px 4px; color: #fff; background: #111; }
   .kitchen-ticket-base > b { padding: 0; color: #111; background: transparent; }

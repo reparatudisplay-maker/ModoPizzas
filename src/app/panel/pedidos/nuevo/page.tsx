@@ -682,16 +682,14 @@ export default async function NuevoPedidoPage({ searchParams }: { searchParams: 
       editError = pendingOrderError?.message ?? "El pedido ya no está disponible para edición.";
     } else if (pendingOrder.cashier_dispatch_status === "delivered") {
       editError = "El pedido ya fue entregado (E) y solo puede consultarse.";
-    } else if (pendingOrder.payment_method !== "pending") {
-      editError = "La edición de pedidos cobrados aún está pendiente de habilitación.";
+    } else if (!["pending", "cash", "card", "transfer", "mixed"].includes(pendingOrder.payment_method)) {
+      editError = "Este medio de pago requiere conciliación manual antes de editar el pedido.";
     } else if (pendingOrder.source_channel !== "direct" || pendingOrder.collection_party !== "business") {
       editError = "Solo se pueden editar pedidos directos cobrados por la tienda.";
     } else if (pendingOrder.pos_order_combo_snapshots.length > 0) {
       editError = "Los combos pendientes todavía no se pueden editar de forma segura desde cobros pendientes.";
     } else if (pendingOrder.direct_sale_purchases.some((purchase) => purchase.cash_movement_id)) {
       editError = "Este pedido incluye una venta libre pagada desde caja y no se puede reemplazar sin alterar su movimiento de caja.";
-    } else if (pendingOrder.payment_method !== "pending" && !["cash", "card", "transfer", "mixed"].includes(pendingOrder.payment_method)) {
-      editError = "Este medio de pago requiere conciliación manual antes de editar el pedido.";
     } else {
       const directPurchasesByOrderItemId = new Map(pendingOrder.direct_sale_purchases.map((purchase) => [purchase.order_item_id, purchase]));
       const cart = pendingOrder.pos_order_items.map((item, index): CartLine | null => {

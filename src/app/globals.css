@@ -11142,8 +11142,7 @@ a {
 .kitchen-ticket-order-meta {
   align-items: center;
   background: #f1f1f1;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
   gap: 0;
   padding: 5px 0;
 }

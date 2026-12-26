@@ -9,7 +9,7 @@ import { formatCop } from "@/lib/format";
 import { defaultPrintTemplate, type PrintTemplate, type PrintTemplateElement } from "@/lib/print-templates";
 import { Download, Eye, LoaderCircle, Printer, X } from "lucide-react";
 import { downloadThermalPdf, shareOrOpenThermalPdf } from "@/lib/thermal-pdf";
-import { canUseBrowserPrint, printThermalDocuments } from "@/lib/thermal-print";
+import { canUseBrowserPrint, formatThermalTicketDate, printThermalDocuments } from "@/lib/thermal-print";
 import { getBleErrorMessage, printBleThermalDocuments, shouldUseBlePrinter } from "@/lib/ble-thermal-printer";
 
 export type PaymentPrintSelection = {
@@ -23,8 +23,11 @@ export type PaymentPrintJob = PaymentPrintSelection & {
   preview?: boolean;
 };
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", dateStyle: "short", timeStyle: "short" }).format(new Date(value));
+function receiptOrderLabel(order: PosOrderReceipt["order"]) {
+  const table = order.kind === "local" ? order.table_name?.trim() : null;
+  const number = table?.match(/^(?:mesa\s*|m\s*)?(\d+)$/i)?.[1];
+  const tableLabel = number ? `M${number}` : table;
+  return `${formatThermalTicketDate(order.ordered_at)} - ${order.code}${tableLabel ? ` ${tableLabel}` : ""}`;
 }
 
 function paymentLabel(method: string) {
@@ -42,7 +45,7 @@ export function CustomerReceiptDocument({ receipt, printRef, template = defaultP
   const hasBreakdown = receipt.order.combo_price_adjustment_cop !== 0 || receipt.order.discount_cop > 0 || receipt.order.delivery_cop > 0;
   const fields: Record<string, (element: PrintTemplateElement) => ReactNode> = {
     receipt_header: (element) => <header className="customer-receipt-header"><PrintTemplatePart as="strong" element={element} part="title">MODO PIZZAS</PrintTemplatePart><PrintTemplatePart as="b" element={element} part="value">TICKET DE COMPRA</PrintTemplatePart></header>,
-    receipt_order: (element) => <div className="customer-receipt-order"><PrintTemplatePart element={element} part="value">{receipt.order.code} · {formatDate(receipt.order.ordered_at)}</PrintTemplatePart></div>,
+    receipt_order: (element) => <div className="customer-receipt-order"><PrintTemplatePart element={element} part="value">{receiptOrderLabel(receipt.order)}</PrintTemplatePart></div>,
     receipt_items: (element) => <ul className="customer-receipt-items">
       {receipt.items.map((item) => (
         <li key={item.id}>

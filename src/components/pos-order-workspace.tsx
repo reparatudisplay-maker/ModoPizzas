@@ -765,6 +765,7 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
                     <b>{formatCop(order.total_cop, { decimals: false })}</b>
                     <button aria-label={`Marcar ${order.code} como ${order.dispatch_status === "delivered" ? "pendiente" : "entregado"}`} aria-pressed={order.dispatch_status === "delivered"} className={`pos-dispatch-button ${order.dispatch_status === "delivered" ? "delivered" : "pending"}`} disabled={isCashierControlPending && updatingDispatchOrderId === order.id} onClick={() => updateCashierControls(order, { dispatchStatus: order.dispatch_status === "delivered" ? "pending" : "delivered" })} title={order.dispatch_status === "delivered" ? "Entregado. Pulsa para marcar pendiente" : "Pendiente de entrega. Pulsa cuando se entregue"} type="button">{isCashierControlPending && updatingDispatchOrderId === order.id ? "…" : order.dispatch_status === "delivered" ? "E" : "P"}</button>
                     <span className="pos-payment-order-actions">
+                      {order.dispatch_status === "pending" && order.source_channel === "direct" && order.collection_party === "business" && ["cash", "card", "transfer", "mixed"].includes(order.payment_method ?? "") ? <Link aria-label={`Editar ${order.code}`} className="icon-button" href={`/panel/pedidos/nuevo?edit=${encodeURIComponent(order.id)}`} title="Editar pedido cobrado pendiente de entrega"><Pencil size={15} /></Link> : null}
                       <CustomerReceiptPrintButton label="" orderCode={order.code} orderId={order.id} />
                     </span>
                     {orderItemsDetail(order)}
@@ -1685,6 +1686,10 @@ export function PosOrderWorkspace({
   function selectPizzaSize(size: PosPizzaSizePrice) {
     if (!wizard) return;
     if (!size.is_active || !size.id || size.price_cop === null) return;
+    if (wizard.editingLineKey && wizard.selectedSize?.size_id === size.size_id) {
+      setWizard({ ...wizard, step: "summary" });
+      return;
+    }
     const nextBaseOverride = validBaseOverrideForSize(size.size_id, wizard.editingBaseOverride);
     if (wizard.editingBaseOverride && !nextBaseOverride) setStockNotice("La base alternativa no era compatible con el nuevo tamano y se uso la base predeterminada.");
     const nextWizard = { ...wizard, selectedSize: size, step: "type" as PizzaStep, mode: "whole" as PizzaMode, secondFlavor: null, removedIngredientKeys: [], editingBaseOverride: nextBaseOverride };
@@ -2995,6 +3000,7 @@ export function PosOrderWorkspace({
                 <WizardStep title="Tamano">
                   {wizard.editingLineKey ? (
                     <div className="pos-edit-flavor-picker">
+                      <p className="form-help">Al cambiar el tamaño, revisa las mitades y adiciones antes de guardar.</p>
                       <h4>Sabor</h4>
                       <select onChange={(event) => {
                         const nextFlavor = pizzas.find((pizza) => pizza.flavor_id === event.target.value);
@@ -3098,6 +3104,7 @@ export function PosOrderWorkspace({
 
               {wizard.step === "summary" ? (
                 <WizardStep onBack={() => setWizard({ ...wizard, step: previousStepForSummary(wizard) })} title="Resumen final">
+                  {wizard.editingLineKey ? <button className="ghost-button" onClick={() => setWizard({ ...wizard, step: "size" })} type="button"><Pencil size={14} /> Cambiar tamaño</button> : null}
                   <FinalPizzaSummary
                     additions={selectedAdditionsList}
                     customizationAvailable={wizardIngredientChoices.length > 0 || compatibleAdditions.length > 0}
