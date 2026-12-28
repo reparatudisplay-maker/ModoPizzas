@@ -14,6 +14,7 @@ import { formatStockQuantity, type StockUnit } from "@/lib/units";
 import { temporaryItemsForFamily, type TemporaryMenuItem } from "@/lib/temporary-menu-catalog";
 import { connectBlePrinter, disconnectBlePrinter, getBluetoothPrinterConfiguration, getBleErrorMessage, getBlePrinterStatus, getDefaultBluetoothProfile, saveBluetoothPrinterConfiguration, subscribeBlePrinterStatus, supportsWebBluetooth, type BluetoothPrinterConfiguration, type BlePrinterStatus } from "@/lib/ble-thermal-printer";
 import { CustomerReceiptPrintButton, PostPaymentPrintJob, type PaymentPrintJob, type PaymentPrintSelection } from "@/components/pos-order-payment-print";
+import { PublicOrderInboxModal } from "@/components/public-order-requests";
 
 type OrderKind = "local" | "pickup" | "delivery";
 type PaymentMethod = "cash" | "card" | "transfer" | "mixed" | "pending" | "rappi" | "didi";
@@ -90,11 +91,23 @@ export type PosSaleProductOption = {
   name: string;
   image_src: string | null;
   presentation: string | null;
+  presentation_quantity?: number | null;
+  presentation_unit?: StockUnit | null;
+  group_name?: string | null;
+  brand_name?: string | null;
   sale_price_cop: number;
   stock_base: number;
   unit_cost_cop: number | null;
   unit: StockUnit;
 };
+
+type ProductSort = "group" | "price" | "size" | "brand";
+
+function presentationSize(product: PosSaleProductOption) {
+  const quantity = product.presentation_quantity ?? 0;
+  const unit = product.presentation_unit;
+  return { kind: unit === "ml" || unit === "l" ? "volume" : unit === "g" || unit === "kg" ? "weight" : "unit", value: quantity * (unit === "l" || unit === "kg" ? 1000 : 1) };
+}
 
 export type PosPackagingRule = {
   id: string;
@@ -549,7 +562,7 @@ function additionLabel(addition: CartAddition) {
   return addition.scope_label ? `+ ${addition.name} x${addition.quantity} (${addition.scope_label})` : `+ ${addition.name} x${addition.quantity}`;
 }
 
-function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments, isOpen, onClose, displayMode, isSectionActive }: { orderTables: PosOrderTableOption[]; paidTodayPayments: PosPendingPayment[]; pendingPayments: PosPendingPayment[]; isOpen: boolean; onClose: () => void; displayMode: ProductViewSettings["cashViewMode"]; isSectionActive: boolean }) {
+function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments, isOpen, onClose, onOpenWebOrders, displayMode, isSectionActive }: { orderTables: PosOrderTableOption[]; paidTodayPayments: PosPendingPayment[]; pendingPayments: PosPendingPayment[]; isOpen: boolean; onClose: () => void; onOpenWebOrders: () => void; displayMode: ProductViewSettings["cashViewMode"]; isSectionActive: boolean }) {
   const [expandedOrderIds, setExpandedOrderIds] = useState<Set<string>>(() => new Set());
   const [isPendingSectionOpen, setIsPendingSectionOpen] = useState(true);
   const [isPaidSectionOpen, setIsPaidSectionOpen] = useState(true);
@@ -730,7 +743,7 @@ function PendingPaymentsButton({ orderTables, paidTodayPayments, pendingPayments
     <div className={`pos-pending-payments${displayMode === "section" ? " pos-pending-payments-inline" : ""}`}>
       {(displayMode === "section" ? isSectionActive : isOpen) ? (
         <section className={`pos-pending-payments-panel${displayMode === "section" ? " pos-pending-payments-panel-section" : ""}`} aria-label="Cobros del día">
-          <header className="pos-payment-panel-heading"><Store aria-hidden="true" size={21} /><div><strong>Cobros del día</strong><span>Pedidos cobrados y por cobrar del día</span></div><button aria-label={areAllOrdersExpanded ? "Contraer todos los pedidos" : "Expandir todos los pedidos"} className="icon-button pos-payment-panel-expand" disabled={allPaymentOrders.length === 0} onClick={toggleAllOrderItems} title={areAllOrdersExpanded ? "Contraer todos los pedidos" : "Expandir todos los pedidos"} type="button">{areAllOrdersExpanded ? <ChevronsDownUp size={16} /> : <ChevronsUpDown size={16} />}</button>{displayMode === "floating" ? <button aria-label="Cerrar cobros del día" className="icon-button" onClick={onClose} type="button"><X size={15} /></button> : null}</header>
+          <header className="pos-payment-panel-heading"><Store aria-hidden="true" size={21} /><div><strong>Cobros del día</strong><span>Pedidos cobrados y por cobrar del día</span></div><button aria-label="Traer pedidos web de hoy" className="icon-button" onClick={onOpenWebOrders} title="Traer pedidos web de hoy" type="button"><PackageSearch size={16} /></button><button aria-label={areAllOrdersExpanded ? "Contraer todos los pedidos" : "Expandir todos los pedidos"} className="icon-button pos-payment-panel-expand" disabled={allPaymentOrders.length === 0} onClick={toggleAllOrderItems} title={areAllOrdersExpanded ? "Contraer todos los pedidos" : "Expandir todos los pedidos"} type="button">{areAllOrdersExpanded ? <ChevronsDownUp size={16} /> : <ChevronsUpDown size={16} />}</button>{displayMode === "floating" ? <button aria-label="Cerrar cobros del día" className="icon-button" onClick={onClose} type="button"><X size={15} /></button> : null}</header>
           {deferredCashMessage ? <p className="form-status success" role="status">{deferredCashMessage}</p> : null}
           <section className="pos-payment-order-section" aria-labelledby="pending-payments-title">
             <button aria-expanded={isPendingSectionOpen} className="pos-payment-order-section-title" onClick={() => setIsPendingSectionOpen((open) => !open)} type="button"><span className="pos-payment-order-section-label"><ChevronRight size={15} /><strong id="pending-payments-title">Pendientes</strong></span><span className="pos-payment-order-section-count">{pendingPayments.length} {pendingPayments.length === 1 ? "pedido" : "pedidos"}</span><b className="pos-payment-order-section-total">{formatCop(pendingTotal)}</b></button>
@@ -896,10 +909,12 @@ export function PosOrderWorkspace({
   const [pizzaCardScale, setPizzaCardScale] = useState(1);
   const [productCardScale, setProductCardScale] = useState(1);
   const [productViewSettings, setProductViewSettings] = useState<ProductViewSettings>(initialProductViewSettings);
+  const [productSort, setProductSort] = useState<ProductSort>("group");
   const [productViewSettingsNotice, setProductViewSettingsNotice] = useState("");
   const [productSettingsOpen, setProductSettingsOpen] = useState(false);
   const [pendingPaymentsOpen, setPendingPaymentsOpen] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [webOrdersOpen, setWebOrdersOpen] = useState(false);
   const [directSaleOpen, setDirectSaleOpen] = useState(false);
   const [directSaleDraft, setDirectSaleDraft] = useState<DirectSaleDraft>(emptyDirectSaleDraft);
   const [directSaleError, setDirectSaleError] = useState("");
@@ -1295,6 +1310,17 @@ export function PosOrderWorkspace({
       }),
     [normalizedQuery, productViewSettings.showSoldOut, saleProducts]
   );
+  const sortedProducts = useMemo(() => [...filteredProducts].sort((a, b) => {
+    const compare = (left: string, right: string) => left.localeCompare(right, "es", { numeric: true, sensitivity: "base" });
+    const sizeA = presentationSize(a);
+    const sizeB = presentationSize(b);
+    const bySize = compare(sizeA.kind, sizeB.kind) || sizeA.value - sizeB.value;
+    const byName = compare(a.name, b.name);
+    if (productSort === "price") return a.sale_price_cop - b.sale_price_cop || byName || bySize;
+    if (productSort === "size") return bySize || byName;
+    if (productSort === "brand") return compare(a.brand_name ?? "Sin marca", b.brand_name ?? "Sin marca") || byName || bySize;
+    return compare(a.group_name ?? "Sin grupo", b.group_name ?? "Sin grupo") || byName || bySize;
+  }), [filteredProducts, productSort]);
   const filteredCombos = useMemo(
     () =>
       combos.filter((combo) => {
@@ -2371,6 +2397,7 @@ export function PosOrderWorkspace({
 
   return (
     <>
+      {webOrdersOpen ? <PublicOrderInboxModal onClose={() => setWebOrdersOpen(false)} /> : null}
       <form action={action} className="pos-layout pos-create-order-layout" onSubmit={handleOrderSubmit} ref={formRef}>
         {editingOrder ? <input name="replace_pending_order_id" type="hidden" value={editingOrder.id} /> : null}
         <input name="paid_order_edit" type="hidden" value={editingOrder?.isPaid ? "true" : "false"} />
@@ -2403,7 +2430,7 @@ export function PosOrderWorkspace({
         <input name="notes" type="hidden" value={notes} />
 
         <section className="pos-catalog-panel">
-          <div className={`pos-catalog-toolbar${productViewSettings.showSearch ? "" : " pos-catalog-toolbar-search-hidden"}`}>
+          <div className={`pos-catalog-toolbar${productViewSettings.showSearch ? "" : " pos-catalog-toolbar-search-hidden"}${tab === "products" ? " pos-catalog-toolbar-with-sort" : ""}`}>
             <div className="pos-tabs">
               <button aria-label="Pizzas" className={`pos-icon-tab${tab === "pizzas" ? " active" : ""}`} onClick={() => setTab("pizzas")} title="Pizzas" type="button"><Pizza size={18} /></button>
               <button aria-label="Bebidas y productos" className={`pos-icon-tab${tab === "products" ? " active" : ""}`} onClick={() => setTab("products")} title="Bebidas y productos" type="button"><CupSoda size={18} /></button>
@@ -2431,6 +2458,12 @@ export function PosOrderWorkspace({
                 value={query}
               />
             </label> : null}
+            {tab === "products" ? <label className="pos-product-sort">
+              <span>Ordenar por</span>
+              <select aria-label="Ordenar bebidas y productos" value={productSort} onChange={(event) => setProductSort(event.target.value as ProductSort)}>
+                <option value="group">Grupo</option><option value="price">Precio</option><option value="size">Tamaño</option><option value="brand">Marca</option>
+              </select>
+            </label> : null}
             <datalist id="pos-pizza-suggestions">
               {pizzaSuggestions.map((suggestion) => <option key={suggestion} value={suggestion} />)}
             </datalist>
@@ -2448,7 +2481,7 @@ export function PosOrderWorkspace({
             </datalist>
           </div>
 
-          <PendingPaymentsButton displayMode={productViewSettings.cashViewMode} isOpen={pendingPaymentsOpen} isSectionActive={tab === "payments"} onClose={() => setPendingPaymentsOpen(false)} orderTables={orderTables} paidTodayPayments={paidTodayPayments} pendingPayments={pendingPayments} />
+          <PendingPaymentsButton displayMode={productViewSettings.cashViewMode} isOpen={pendingPaymentsOpen} isSectionActive={tab === "payments"} onClose={() => setPendingPaymentsOpen(false)} onOpenWebOrders={() => setWebOrdersOpen(true)} orderTables={orderTables} paidTodayPayments={paidTodayPayments} pendingPayments={pendingPayments} />
 
           <button
             aria-expanded={mobileCartOpen}
@@ -2477,11 +2510,15 @@ export function PosOrderWorkspace({
                     {productViewSettings.showPizzaPrice ? <strong>{pizza.min_price_cop === null ? "Sin precio configurado" : `Desde ${formatCop(pizza.min_price_cop)}`}</strong> : null}
                   </button>
                 ))
-              : tab === "products" ? filteredProducts.map((product) => (
+              : tab === "products" ? sortedProducts.map((product, index) => {
+                  const group = productSort === "group" ? product.group_name ?? "Sin grupo" : productSort === "brand" ? product.brand_name ?? "Sin marca" : null;
+                  const previous = sortedProducts[index - 1];
+                  const previousGroup = previous && (productSort === "group" ? previous.group_name ?? "Sin grupo" : productSort === "brand" ? previous.brand_name ?? "Sin marca" : null);
+                  return <Fragment key={product.id}>
+                    {group && group !== previousGroup ? <h3 className="pos-product-group-heading">{group}</h3> : null}
                   <button
                     className="pos-product-card pos-sale-product-card"
                     disabled={product.sale_price_cop <= 0 || (!allowPendingStock && saleProductCartQuantity(product.id) >= saleProductStock(product.id))}
-                    key={product.id}
                     onClick={() => addSaleProduct(product)}
                     type="button"
                   >
@@ -2494,7 +2531,8 @@ export function PosOrderWorkspace({
                     {productViewSettings.showCost ? <small>{formatPosUnitCost(product.unit_cost_cop)}</small> : null}
                     {productViewSettings.showStock ? <small className="pos-product-stock">Stock: {formatStockQuantity(product.stock_base, product.unit)}</small> : null}
                   </button>
-                ))
+                  </Fragment>;
+                })
               : tab === "combos" ? filteredCombos.map((combo) => (
                   <button
                     className="pos-product-card pos-combo-card"

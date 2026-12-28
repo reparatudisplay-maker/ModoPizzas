@@ -1,8 +1,10 @@
 import { PanelShell } from "@/components/panel-shell";
 import { PosOrderWorkspace, type CartLine, type PosAdditionOption, type PosComboOption, type PosEditablePendingOrder, type PosOrderTableOption, type PosPackagingRule, type PosPendingPayment, type PosPizzaBaseOption, type PosPizzaOption, type PosPlatformPaymentSetting, type PosSaleProductOption, type ProductViewSettings } from "@/components/pos-order-workspace";
 import { createServerSupabaseClient } from "@/lib/supabase-server";
+import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { requirePanelAccess } from "@/lib/panel-auth";
 import { formatPresentationQuantity, formatStockQuantity, type StockUnit } from "@/lib/units";
+import { normalizeMasterText } from "@/lib/master-normalization";
 
 export const dynamic = "force-dynamic";
 
@@ -91,6 +93,15 @@ type SaleProductRow = {
   unit: StockUnit;
   stock_base: number | null;
   unit_cost_cop: number | null;
+};
+
+type SaleProductMetadata = {
+  id: string;
+  name: string;
+  presentation_quantity: number | null;
+  presentation_unit: StockUnit | null;
+  product_categories: { name: string } | null;
+  brands: { name: string } | null;
 };
 
 type PizzaBaseOptionRow = {
@@ -313,6 +324,7 @@ function relationName(relation: { name: string } | { name: string }[] | null) {
 export default async function NuevoPedidoPage({ searchParams }: { searchParams: Promise<{ edit?: string }> }) {
   const supabase = await createServerSupabaseClient();
   const { user, roleNames, moduleKeys } = await requirePanelAccess(supabase, "pedidos");
+  const catalogMetadataClient = createSupabaseAdminClient() ?? supabase;
   const { edit: editOrderId } = await searchParams;
 
   const [
@@ -322,6 +334,7 @@ export default async function NuevoPedidoPage({ searchParams }: { searchParams: 
     flavorIngredientsResult,
     additionsResult,
     saleProductsResult,
+    saleProductMetadataResult,
     combosResult,
     baseOptionsResult,
     platformPaymentSettingsResult,
@@ -355,6 +368,9 @@ export default async function NuevoPedidoPage({ searchParams }: { searchParams: 
       .eq("is_available", true)
       .order("sort_order"),
     supabase.rpc("get_pos_sale_product_catalog"),
+    catalogMetadataClient.from("inventory_items")
+      .select("id, name, presentation_quantity, presentation_unit, product_categories(name), brands(name)")
+      .eq("item_kind", "sale_product").eq("is_active", true),
     supabase
       .from("combo_configs")
       .select("id, sku, name, description, image_url, sale_price_cop, combo_variants(id, name, sale_price_cop, sort_order, is_active, combo_groups(id, name, group_kind, quantity_to_choose, is_required, pizza_size_id, sort_order, combo_group_options(id, pizza_flavor_id, inventory_item_id, is_active, sort_order, pizza_flavors(id, name, image_url), inventory_items(id, name, image_url, sale_price_cop, sale_is_enabled))))")
@@ -489,7 +505,12 @@ export default async function NuevoPedidoPage({ searchParams }: { searchParams: 
     }
   }
 
+  const saleMetadata = (saleProductMetadataResult.data ?? []) as unknown as SaleProductMetadata[];
+  const metadataById = new Map(saleMetadata.map((item) => [item.id, item]));
+  const metadataByName = new Map(saleMetadata.filter((item) => item.presentation_quantity === null).map((item) => [normalizeMasterText(item.name), item]));
   const saleProducts: PosSaleProductOption[] = saleProductRows.map((product) => {
+      const reference = metadataById.get(product.id);
+      const master = metadataByName.get(normalizeMasterText(product.name));
       return {
         id: product.id,
         sku: product.sku,
@@ -499,6 +520,10 @@ export default async function NuevoPedidoPage({ searchParams }: { searchParams: 
           product.presentation_quantity && product.presentation_unit
             ? formatPresentationQuantity(Number(product.presentation_quantity), product.presentation_unit as StockUnit)
             : null,
+        presentation_quantity: product.presentation_quantity,
+        presentation_unit: product.presentation_unit,
+        group_name: reference?.product_categories?.name ?? master?.product_categories?.name ?? null,
+        brand_name: reference?.brands?.name ?? master?.brands?.name ?? null,
         sale_price_cop: Number(product.sale_price_cop ?? 0),
         stock_base: Number(product.stock_base ?? 0),
         unit_cost_cop: product.unit_cost_cop === null ? null : Number(product.unit_cost_cop),

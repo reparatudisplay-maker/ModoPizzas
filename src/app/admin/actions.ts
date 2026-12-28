@@ -4411,6 +4411,90 @@ export async function createPosOrder(_previousState: PosOrderActionState, formDa
   }
 }
 
+export async function getPublicOrderInbox() {
+  const supabase = await createServerSupabaseClient();
+  const { data: allowed, error: permissionError } = await supabase.rpc("current_user_can_access_module", { p_module_key: "pedidos" });
+  if (permissionError || !allowed) return { ok: false as const, requests: [] };
+  const today = new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const dayStart = new Date(`${today}T00:00:00-05:00`);
+  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+  const { data, error } = await supabase.from("public_order_requests")
+    .select("id, channel, status, kind, customer_name, customer_phone, delivery_address, delivery_complement, notes, items, total_cop, created_at")
+    .in("status", ["pending", "whatsapp_opened"]).gte("created_at", dayStart.toISOString()).lt("created_at", dayEnd.toISOString())
+    .order("created_at", { ascending: false }).limit(100);
+  if (error) return { ok: false as const, requests: [] };
+  const requests = (data ?? []) as Array<{ id: string; channel: string; kind: string; customer_name: string; customer_phone: string; delivery_address: string | null; delivery_complement: string | null; notes: string | null; total_cop: number; created_at: string; items: Array<{ kind: string; id: string; secondary_id?: string | null; temporary_menu?: { selection_mode: string; beverage_inventory_item_id?: string | null } | null; quantity: number; unit_price_cop: number; combo_price_adjustment_cop?: number; combo_is_primary?: boolean }> }>;
+  const items = requests.flatMap((request) => Array.isArray(request.items) ? request.items : []);
+  const pizzaIds = [...new Set(items.filter((item) => item.kind === "pizza").flatMap((item) => [item.id, item.secondary_id].filter((id): id is string => Boolean(id))))];
+  const productIds = [...new Set(items.flatMap((item) => item.kind === "sale_product" ? [item.id] : item.temporary_menu?.beverage_inventory_item_id ? [item.temporary_menu.beverage_inventory_item_id] : []))];
+  const menuCodes = [...new Set(items.filter((item) => item.kind === "temporary_menu").map((item) => item.id))];
+  const catalog = createSupabaseAdminClient() ?? supabase;
+  const [pizzas, products, menu] = await Promise.all([
+    pizzaIds.length ? catalog.from("pizza_price_configs").select("id, pizza_flavors(name), pizza_sizes(name)").in("id", pizzaIds) : Promise.resolve({ data: [] }),
+    productIds.length ? catalog.from("inventory_items").select("id, name").in("id", productIds) : Promise.resolve({ data: [] }),
+    menuCodes.length ? catalog.from("pos_temporary_menu_catalog").select("code, menu_family_items(name)").in("code", menuCodes) : Promise.resolve({ data: [] })
+  ]);
+  const relationLabel = (value: unknown) => {
+    const row = Array.isArray(value) ? value[0] : value;
+    return row && typeof row === "object" && "name" in row ? String(row.name) : "";
+  };
+  const names = new Map<string, string>();
+  for (const row of pizzas.data ?? []) names.set(row.id, [relationLabel(row.pizza_flavors), relationLabel(row.pizza_sizes)].filter(Boolean).join(" · "));
+  for (const row of products.data ?? []) names.set(row.id, row.name);
+  for (const row of menu.data ?? []) names.set(row.code, relationLabel(row.menu_family_items));
+  return { ok: true as const, requests: requests.map((request) => ({ ...request, total_cop: Number(request.total_cop), items: (request.items ?? []).map((item) => ({
+    name: [names.get(item.id) || "Producto", item.secondary_id ? names.get(item.secondary_id) : null,
+      item.temporary_menu?.selection_mode === "fries" ? "Papas adicionales" : item.temporary_menu?.beverage_inventory_item_id ? names.get(item.temporary_menu.beverage_inventory_item_id) : null
+    ].filter(Boolean).join(" / "),
+    quantity: Number(item.quantity), unit_price_cop: Number(item.unit_price_cop),
+    adjustment_cop: item.combo_is_primary ? Number(item.combo_price_adjustment_cop ?? 0) : 0
+  })) })) };
+}
+
+export async function submitPublicWhatsappRequest(input: {
+  kind: "pickup" | "delivery"; customerName: string; phone: string; address: string; complement: string;
+  notes: string; requestId: string; items: Array<Record<string, unknown>>;
+}): Promise<FormActionState> {
+  try {
+    const admin = createSupabaseAdminClient();
+    if (!admin) return { status: "error", message: "El registro de pedidos web no está configurado." };
+    if (!Array.isArray(input.items) || !input.items.length || input.items.length > 50) return { status: "error", message: "El pedido no es válido." };
+    const supabase = await createServerSupabaseClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    const profile = user ? await admin.from("profiles").select("account_type, is_active").eq("id", user.id).maybeSingle() : null;
+    const customerId = profile?.data?.account_type === "client" && profile.data.is_active !== false ? user!.id : null;
+    const items = input.items.map((item) => ({
+      kind: item.kind, id: item.id, secondary_id: item.secondary_id ?? null, quantity: item.quantity,
+      additions: item.additions ?? [], removed_components: item.removed_components ?? [], line_key: item.line_key,
+      temporary_menu: item.temporary_menu ?? null,
+      combo_instance_id: item.combo_instance_id ?? null, combo_config_id: item.combo_config_id ?? null,
+      combo_choices: item.combo_choices ?? [], unit_price_cop: 0
+    }));
+    const keys = new Set(items.map((item) => item.line_key));
+    if (keys.size !== items.length || items.some((item) => typeof item.line_key !== "string" || !Number.isInteger(item.quantity) || Number(item.quantity) < 1 || Number(item.quantity) > 99)) {
+      return { status: "error", message: "Las líneas del pedido no son válidas." };
+    }
+    for (const item of items.filter((entry) => entry.combo_instance_id)) {
+      const components = items.filter((entry) => entry.combo_instance_id === item.combo_instance_id);
+      const choices = components.flatMap((entry) => Array.isArray(entry.combo_choices) ? entry.combo_choices as Array<{ line_key?: string }> : []);
+      if (choices.length !== components.length || choices.some((choice) => !components.some((component) => component.line_key === choice.line_key)) || new Set(choices.map((choice) => choice.line_key)).size !== choices.length) {
+        return { status: "error", message: "Las opciones del combo están incompletas." };
+      }
+    }
+    const expanded = await expandComboItemsForPos(admin, items);
+    const { error } = await admin.rpc("create_web_whatsapp_order_request", {
+      p_channel: "whatsapp", p_kind: input.kind, p_customer_name: input.customerName, p_customer_phone: input.phone,
+      p_delivery_address: input.kind === "delivery" ? input.address : null,
+      p_delivery_complement: input.kind === "delivery" ? input.complement : null, p_notes: input.notes,
+      p_items: expanded.expandedItems, p_client_request_id: input.requestId, p_customer_id: customerId, p_combo_snapshots: expanded.snapshots
+    });
+    if (error) return { status: "error", message: error.code === "PGRST202" ? "La bandeja de pedidos web requiere la actualización pendiente." : error.message };
+    return { status: "success", message: "Solicitud registrada." };
+  } catch (error) {
+    return { status: "error", message: error instanceof Error ? error.message : "No fue posible registrar la solicitud." };
+  }
+}
+
 export async function acceptPublicOrderRequest(_previousState: FormActionState, formData: FormData): Promise<FormActionState> {
   const requestId = getString(formData, "request_id");
   if (!requestId) return { status: "error", message: "Selecciona una solicitud válida." };
@@ -4419,6 +4503,9 @@ export async function acceptPublicOrderRequest(_previousState: FormActionState, 
     const { error } = await supabase.rpc("accept_public_order_request", { p_request_id: requestId });
     if (error) return { status: "error", message: error.message };
     revalidatePath("/panel/pedidos");
+    revalidatePath("/panel/pedidos/nuevo");
+    revalidatePath("/panel/caja");
+    revalidatePath("/panel/cocina");
     revalidateInventory();
     return { status: "success", message: "Solicitud aceptada y convertida en pedido." };
   } catch (error) {
@@ -4435,6 +4522,7 @@ export async function rejectPublicOrderRequest(_previousState: FormActionState, 
     const { error } = await supabase.rpc("reject_public_order_request", { p_request_id: requestId, p_reason: reason || null });
     if (error) return { status: "error", message: error.message };
     revalidatePath("/panel/pedidos");
+    revalidatePath("/panel/pedidos/nuevo");
     return { status: "success", message: "Solicitud rechazada." };
   } catch (error) {
     return { status: "error", message: error instanceof Error ? error.message : "No fue posible rechazar la solicitud." };

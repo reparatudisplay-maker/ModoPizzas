@@ -67,6 +67,15 @@ type PublicLasagnaRow = {
   menu_family_items: { name: string; commercial_description: string | null; is_active: boolean } | null;
 };
 
+type PublicWingRow = {
+  code: string;
+  sale_price_cop: number;
+  beverage_presentation: string | null;
+  beverage_choice_required: boolean;
+  allows_fries_substitution: boolean;
+  menu_family_items: { name: string; commercial_description: string | null; is_active: boolean } | null;
+};
+
 function currentTimeMs() {
   return Date.now();
 }
@@ -82,7 +91,7 @@ async function signedImage(supabase: Awaited<ReturnType<typeof createServerSupab
 export default async function HomePage() {
   const supabase = await createServerSupabaseClient();
   const publicCatalogClient = createSupabaseAdminClient() ?? supabase;
-  const [{ data, error }, businessResult, combosResult, userResult, directOrdersResult, lasagnaResult] = await Promise.all([
+  const [{ data, error }, businessResult, combosResult, userResult, directOrdersResult, lasagnaResult, wingsResult] = await Promise.all([
     supabase.rpc("get_public_menu_catalog"),
     supabase.rpc("get_public_business_information"),
     publicCatalogClient
@@ -94,7 +103,10 @@ export default async function HomePage() {
     supabase.from("site_settings").select("public_direct_ordering_enabled").eq("id", true).maybeSingle(),
     publicCatalogClient.from("pos_temporary_menu_catalog")
       .select("code, sale_price_cop, menu_family_items!inner(name, commercial_description, is_active)")
-      .eq("code", "LASANA-CARNE").eq("is_active", true).maybeSingle()
+      .eq("code", "LASANA-CARNE").eq("is_active", true).maybeSingle(),
+    publicCatalogClient.from("pos_temporary_menu_catalog")
+      .select("code, sale_price_cop, beverage_presentation, beverage_choice_required, allows_fries_substitution, menu_family_items!inner(name, commercial_description, is_active)")
+      .in("code", ["ALITAS-PERSONAL", "ALITAS-MEDIANO", "ALITAS-GRANDE"]).eq("is_active", true)
   ]);
   const user = userResult.data.user;
   const profileResult = user
@@ -113,6 +125,14 @@ export default async function HomePage() {
   };
   const rawCatalog = (data ?? {}) as Partial<PublicCatalog>;
   const lasagna = lasagnaResult.data as unknown as PublicLasagnaRow | null;
+  const wingImages: Record<string, string> = {
+    "ALITAS-PERSONAL": "/alitas-personal.webp",
+    "ALITAS-MEDIANO": "/alitas-mediano.webp",
+    "ALITAS-GRANDE": "/alitas-grande.webp"
+  };
+  const wings = ((wingsResult.data ?? []) as unknown as PublicWingRow[])
+    .filter((row) => row.menu_family_items?.is_active && Number(row.sale_price_cop) > 0 && row.beverage_choice_required && row.beverage_presentation)
+    .sort((a, b) => Number(a.sale_price_cop) - Number(b.sale_price_cop));
   const catalog: PublicCatalog = {
     ...fallbackCatalog,
     ...rawCatalog,
@@ -120,6 +140,11 @@ export default async function HomePage() {
     products: rawCatalog.products ?? [],
     additions: rawCatalog.additions ?? [],
     combos: rawCatalog.combos ?? [],
+    wings: wings.map((row) => ({
+      code: row.code, name: row.menu_family_items!.name, description: row.menu_family_items!.commercial_description,
+      image_url: wingImages[row.code], sale_price_cop: Number(row.sale_price_cop),
+      beverage_presentation: row.beverage_presentation!, allows_fries_substitution: row.allows_fries_substitution
+    })),
     lasagnas: lasagna?.menu_family_items?.is_active && Number(lasagna.sale_price_cop) > 0 ? [{
       code: lasagna.code,
       name: lasagna.menu_family_items.name,
